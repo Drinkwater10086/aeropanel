@@ -63,7 +63,7 @@ struct Sensor {
     bool valid,selected;
 };
 static std::vector<Sensor> sensors, pickerSnapshot;
-static std::map<std::wstring,std::deque<float>> history;
+static std::map<std::wstring,std::vector<float>> history;
 static DWORD updateCount=0;
 static int Setting(const wchar_t* name,int fallback) {
     return (int)GetPrivateProfileIntW(L"Window",name,fallback,iniPath);
@@ -112,7 +112,12 @@ static void PublishSensors(std::vector<Sensor>& next){
     }
     sensors.swap(next);
     next.clear();
-    for(const Sensor& sensor:sensors)if(sensor.selected){auto& values=history[sensor.key];values.push_back(sensor.valid?sensor.value:NAN);if(values.size()>60)values.pop_front();}
+    for(const Sensor& sensor:sensors)if(sensor.selected){
+        auto& values=history[sensor.key];
+        if(values.empty())values.reserve(60);
+        if(values.size()==60)values.erase(values.begin());
+        values.push_back(sensor.valid?sensor.value:NAN);
+    }
     ++updateCount;
 }
 static void TryStartAfterburner(){
@@ -294,17 +299,29 @@ static void DrawCurve(HDC dc,const Sensor& sensor,int x,int y,int width,int heig
     if(high==low){double pad=std::max(1.0,fabs(low)*0.05);low-=pad;high+=pad;}
     else {double pad=(high-low)*0.08;low-=pad;high+=pad;}
     int mode=styleOverride>=0?styleOverride:graphStyle;
-    HPEN pen=CreatePen(PS_SOLID,2,color);HGDIOBJ oldPen=SelectObject(dc,pen);bool start=true;int i=0;
-    int count=(int)it->second.size(),previousX=0,previousY=0;
-    for(float v:it->second){int px=x+2+(60-count+i++)*(width-5)/59;
-        if(!isfinite(v)){start=true;continue;}
-        int py=y+height-3-(int)((height-5)*(v-low)/(high-low));
-        if(mode==1){MoveToEx(dc,px,y+height-3,NULL);LineTo(dc,px,py);}
-        else if(mode==2){if(!start){MoveToEx(dc,previousX,previousY,NULL);LineTo(dc,px,previousY);LineTo(dc,px,py);}}
-        else {if(start)MoveToEx(dc,px,py,NULL);else LineTo(dc,px,py);}
-        // A single sample must remain visible before the next poll arrives.
-        SetPixelV(dc,px,py,color);previousX=px;previousY=py;start=false;
+    HPEN pen=CreatePen(PS_SOLID,2,color);HGDIOBJ oldPen=SelectObject(dc,pen);
+    POINT points[120];
+    int used=0,index=0,count=(int)it->second.size();
+    const double yScale=(height-5)/(high-low);
+    auto flush=[&](){
+        if(used>1)Polyline(dc,points,used);
+        if(used)SetPixelV(dc,points[used-1].x,points[used-1].y,color);
+        used=0;
+    };
+    for(float v:it->second){
+        const int px=x+2+(60-count+index++)*(width-5)/59;
+        if(!isfinite(v)){flush();continue;}
+        const int py=y+height-3-(int)((v-low)*yScale);
+        if(mode==1){
+            const POINT bar[]={{px,y+height-3},{px,py}};
+            Polyline(dc,bar,2);
+            SetPixelV(dc,px,py,color);
+            continue;
+        }
+        if(mode==2&&used){points[used]={px,points[used-1].y};++used;}
+        points[used++]={px,py};
     }
+    flush();
     SelectObject(dc,oldPen);DeleteObject(pen);
 }
 static void PaintCompact(HDC dc,RECT rect) {
@@ -769,7 +786,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.17\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.18\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}

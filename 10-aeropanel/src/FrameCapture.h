@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <tlhelp32.h>
 #include <string_view>
+#include <charconv>
 // PresentMon 2.3.1 --output_stdout --v1_metrics, verified against actual CSV.
 static HANDLE fpsProcess=NULL,fpsPipe=NULL,fpsErrorPipe=NULL,fpsJob=NULL;
 static DWORD fpsTarget=0,lastForeground=0,configuredTarget=0;
@@ -64,11 +65,12 @@ static std::wstring ProcessName(DWORD pid){
     }
     wchar_t* slash=wcsrchr(text,L'\\');return slash?slash+1:text;
 }
-static bool EligibleAutomatic(const FrameStream& stream){
+static bool EligibleAutomaticName(const std::wstring& processName){
     const wchar_t* names[]={L"dwm.exe",L"DesktopOverlayHost.exe",L"DesktopOverlayHost64.exe",L"RTSS.exe",L"RTSSDeskLite.exe",L"SensorPanel.exe",L"AeroPanel.exe",L"PresentMon.exe"};
-    for(auto name:names)if(!_wcsicmp(stream.name.c_str(),name))return false;
+    for(auto name:names)if(!_wcsicmp(processName.c_str(),name))return false;
     return true;
 }
+static bool EligibleAutomatic(const FrameStream& stream){return EligibleAutomaticName(stream.name);}
 static void TrackForeground(){
     DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
     if(!pid||pid==GetCurrentProcessId()||pid==lastForeground)return;
@@ -163,15 +165,19 @@ static void StoreFrame(const FrameKey& key,FrameStream& stream,double ms){
     if(key==activeStream){frameTimes.push_back(ms);if(frameTimes.size()>4096)frameTimes.pop_front();totalMs+=ms;++totalFrames;lastFrameTick=tick;}
 }
 static void ReadRawPresent(const std::string& line){
-    DWORD pid=0;unsigned event=0;unsigned long long chain=0;long long stamp=0;
-    if(sscanf(line.c_str(),"PRESENT,%lu,%u,%llu,%lld",&pid,&event,&chain,&stamp)!=4||
-        !pid||!chain||stamp<=0||(event!=1&&event!=42&&event!=178))return;
-    DWORD pinned=fixedFpsTarget?fpsTarget:configuredTarget;
-    if(pid!=(pinned?pinned:lastForeground))return;
-    const auto name=pid==lastForeground?foregroundName:ProcessName(pid);
-    FrameStream source;
-    source.name=name;
-    if(!pinned&&(name.empty()||!EligibleAutomatic(source)))return;
+    constexpr std::string_view prefix="PRESENT,";
+    if(std::string_view(line).substr(0,prefix.size())!=prefix)return;
+    DWORD pid=0;
+    const char* end=line.data()+line.size();
+    const auto parsed=std::from_chars(line.data()+prefix.size(),end,pid);
+    const DWORD pinned=fixedFpsTarget?fpsTarget:configuredTarget;
+    if(parsed.ec!=std::errc{}||parsed.ptr==end||*parsed.ptr!=','||!pid||
+        pid!=(pinned?pinned:lastForeground))return;
+    if(!pinned&&(foregroundName.empty()||!EligibleAutomaticName(foregroundName)))return;
+
+    unsigned event=0;unsigned long long chain=0;long long stamp=0;
+    if(sscanf(parsed.ptr+1,"%u,%llu,%lld",&event,&chain,&stamp)!=3||
+        !chain||stamp<=0||(event!=1&&event!=42&&event!=178))return;
     static std::map<FrameKey,long long> previous;
     if(previous.size()>=128)previous.clear();
     // Keep legacy and detailed events apart. Some runtimes emit both per call.
@@ -180,7 +186,9 @@ static void ReadRawPresent(const std::string& line){
     static const long long frequency=[](){LARGE_INTEGER f={};QueryPerformanceFrequency(&f);return f.QuadPart;}();
     if(!old||!frequency||delta<=0||delta>=frequency*2)return;
     if(streams.size()>=128&&!streams.count(key))return;
-    auto& stream=streams[key];stream.name=name;stream.runtime=event==1?L"D3D9":L"DXGI";
+    auto& stream=streams[key];
+    if(stream.name.empty())stream.name=pid==lastForeground?foregroundName:ProcessName(pid);
+    stream.runtime=event==1?L"D3D9":L"DXGI";
     StoreFrame(key,stream,1000.0*delta/frequency);
 }
 static void ParseFrameLine(std::string_view line){
