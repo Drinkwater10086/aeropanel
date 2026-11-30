@@ -1,4 +1,4 @@
-# AeroPanel v3.0.12
+# AeroPanel v3.0.13
 
 使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、便携构建脚本、112 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
 
@@ -34,3 +34,24 @@ dotnet publish src/BoardVoltage.csproj -c Release -r win-x64 -p:PublishAot=true 
 把输出中的 BoardVoltage.exe、libMonoPosixHelper.dll 和 MonoPosixHelper.dll 放到 AeroPanel.exe 同级目录下的 runtime/board-voltage/。运行时需要 LibreHardwareMonitor 所用的 PawnIO 驱动才能访问相关硬件。CPU Vcore 当前仅映射到已验证的 GIGABYTE B650M AORUS ELITE AX ICE 的 IT8689E Voltage #1。发布包不含驱动安装器。
 
 快捷键可通过 AeroPanel.ini 的 [Hotkey] 节配置，Key=121 表示 F10，Modifiers=3 表示 Ctrl + Alt。修饰键掩码为 Alt=1、Ctrl=2、Shift=4、Win=8。
+## 环境检查与安装
+
+在 AeroPanel 解压目录打开 PowerShell，运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Check-Environment.ps1
+```
+
+检查结果会显示当前终端的帧采集权限以及 PawnIO 驱动的注册状态。若 AeroPanel 和终端使用不同权限启动，以 AeroPanel 的日志为准。检查只读取状态。
+
+可加 `-OpenPawnIODownload` 打开官方下载页。下载后，将 `-PawnIOInstaller "安装器的完整路径"` 加到上述命令末尾，脚本验证安装器签名并打开安装向导，Windows 会请求管理员授权。安装后重启 AeroPanel。CPU 和主板仍需有对应的传感器支持。
+
+## 启动时自动更新
+
+将 `Start-AeroPanel.ps1` 放在 `AeroPanel.exe` 同目录。退出托盘里正在运行的 AeroPanel，再在该目录运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-AeroPanel.ps1
+```
+
+启动器从 GitHub 读取最新正式版本。新版优先通过 GitProxy 下载，按 GitHub 提供的 SHA-256 校验，失败后尝试 GitHub 直连。新版和现有配置放在 `versions\v版本号`，原目录可用来回退。请继续使用同一启动脚本进入新版。直接启动 EXE 会打开对应目录下的版本。加 `-CheckOnly` 可只查看版本。更新过程需要目录可写。
