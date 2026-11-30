@@ -181,7 +181,7 @@ static bool ReadSensors() {
         {0xA0,0xFFFFFFFF,"CPU clock",L"CPU 平均核心频率",L"MHz",true},
         {0x100,0xFFFFFFFF,"CPU power",L"CPU 封装功耗",L"W",true},
         {0x91,0,"RAM usage",L"物理内存用量",L"MB",true},
-        {0xA001,0xFFFFFFFF,nullptr,L"CPU Vcore（主板）",L"V",false},
+        {0xA001,0xFFFFFFFF,nullptr,L"CPU Vcore（ITE IT8689E / Voltage #1）",L"V",false},
     };
     static_assert(sizeof(fields)/sizeof(fields[0])==hardwareFieldCount);
     static std::vector<Sensor> next;
@@ -265,6 +265,7 @@ static void OutlinedText(HDC dc,int x,int y,const std::wstring& text,COLORREF co
     SetTextColor(dc,color);TextOutW(dc,x,y,text.c_str(),(int)text.size());
 }
 static std::wstring ValueText(const Sensor& s) {
+    if(!s.valid&&s.source==0xA001)return L"N/A";
     if(!s.valid)return L"N/A"+(s.units.empty()?std::wstring():L" "+s.units);
     wchar_t value[90];int precision=0;
     if(s.units==L"V")precision=3;
@@ -379,7 +380,7 @@ static void PaintPanel(HDC dc,RECT rect) {
         if(y+26>rect.bottom-18)break;
         SetTextColor(dc,s.valid?RGB(130,235,190):RGB(160,160,160));
         RECT nameRect={10,y,panelWidth-245,y+25};DrawTextW(dc,s.name.c_str(),(int)s.name.size(),&nameRect,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-        wchar_t number[100];if(s.valid)swprintf(number,100,L"%.2f %ls",s.value,s.units.c_str());else wcscpy(number,L"N/A");
+        wchar_t number[100];if(s.source==0xA001)wcscpy(number,ValueText(s).c_str());else if(s.valid)swprintf(number,100,L"%.2f %ls",s.value,s.units.c_str());else wcscpy(number,L"N/A");
         TextOutW(dc,panelWidth-235,y,number,(int)wcslen(number));
         if(drawGraphs)DrawCurve(dc,s,panelWidth-100,y,90,23,RGB(80,180,240));y+=27;++shown;
     }
@@ -745,7 +746,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             RedrawWindow(h,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.13\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.14\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
