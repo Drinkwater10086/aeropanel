@@ -54,8 +54,9 @@ static void ReportPresent(EVENT_RECORD* record,bool d3d9){
     memcpy(&chain,record->UserData,pointerSize);
     if(!d3d9)memcpy(&flags,(const BYTE*)record->UserData+pointerSize+4,sizeof(flags));
     if(!chain||(flags&1))return; // DXGI_PRESENT_TEST does not submit a frame.
-    printf("PRESENT,%lu,%u,%llu,%lld\n",header.ProcessId,id,chain,header.TimeStamp.QuadPart);
-    fflush(stdout);
+    char line[96];
+    const int length=snprintf(line,sizeof(line),"PRESENT,%lu,%u,%llu,%lld\n",header.ProcessId,id,chain,header.TimeStamp.QuadPart);
+    if(length>0&&length<(int)sizeof(line))fwrite(line,1,(size_t)length,stdout);
 }
 static void WINAPI Event(EVENT_RECORD* record){
  if(IsEqualGUID(record->EventHeader.ProviderId,dxgiProvider)){ReportPresent(record,false);return;}

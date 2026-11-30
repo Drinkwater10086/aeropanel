@@ -4,6 +4,7 @@
 #include <shlobj.h>
 #include <objbase.h>
 #include <io.h>
+#include <set>
 #include "ResolutionPolicy.h"
 namespace resolution {
 struct Config {bool enabled=false,automatic=true,startup=false,dualMode=false;int platform=2,width=2880,height=2160,refreshHz=0,restoreWidth=0,restoreHeight=0,restoreHz=0;std::wstring path,monitor;};
@@ -16,8 +17,11 @@ static std::wstring startupOverride; // Isolated test backend; empty in the appl
 static std::wstring status=L"自动切换已关闭";
 static ULONGLONG nextPoll=0,retryAt=0,previewUntil=0;
 static bool pendingRecovery=false,preview=false;
+static HANDLE activeGameProcess=nullptr;
+static void ReleaseActiveGameProcess(){if(activeGameProcess){CloseHandle(activeGameProcess);activeGameProcess=nullptr;}}
 static unsigned long pollCount=0;
 static std::vector<Config> foregroundRules;
+static unsigned ruleRevision=0;
 static ULONGLONG nextDeltaScan=0;
 static Presence ruleDeltaGame=Presence::Unknown,ruleDeltaLauncher=Presence::Unknown;
 static std::wstring RulesPath(){return std::wstring(iniPath)+L".rules";}
@@ -102,7 +106,7 @@ static void ReadForegroundRules(){
             ParseForegroundRule(text,loaded);
         }
     }
-    foregroundRules.swap(loaded);
+    foregroundRules.swap(loaded);++ruleRevision;
 }
 static bool SaveForegroundRules(const std::vector<Config>& rules){
     const auto path=RulesPath(),temp=path+L".tmp";
@@ -119,7 +123,7 @@ static bool SaveForegroundRules(const std::vector<Config>& rules){
     if(fclose(file))ok=false;
     if(ok)ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=FALSE;
     if(!ok){DeleteFileW(temp.c_str());return false;}
-    foregroundRules=rules;
+    foregroundRules=rules;++ruleRevision;
     nextPoll=retryAt=nextDeltaScan=0;
     return true;
 }
@@ -333,7 +337,7 @@ static bool Restore(){
     LogRestoreDetails(saved,code);
     if(code!=DISP_CHANGE_SUCCESSFUL){status=L"恢复失败，记录已保留，代码 "+std::to_wstring(code);return false;}
     if(!DeleteFileW(recoveryFile.c_str())){Note(L"模式已恢复，但恢复记录无法清除；自动切换暂停");pendingRecovery=true;return false;}
-    preview=false;previewUntil=0;pendingRecovery=false;policy.active=false;
+    preview=false;previewUntil=0;pendingRecovery=false;policy.active=false;ReleaseActiveGameProcess();
     Note(L"已恢复为 "+std::to_wstring(saved.mode.dmPelsWidth)+L" × "+std::to_wstring(saved.mode.dmPelsHeight)+L" @ "+std::to_wstring(saved.mode.dmDisplayFrequency)+L" Hz");return true;
 }
 static bool Apply(const Config& value,bool isPreview){
@@ -400,11 +404,11 @@ static bool SwitchActiveRule(const Config& value){
     Note(L"已应用新规则： "+std::to_wstring(target.dmPelsWidth)+L" × "+std::to_wstring(target.dmPelsHeight));
     return true;
 }
-struct ProcessInfo {std::wstring name,path;DWORD session=0;bool identifiable=false;};
+struct ProcessInfo {std::wstring name,path;DWORD session=0;bool identifiable=false;DWORD pid=0;};
 static Presence MatchPath(const Config& cfg,const std::vector<ProcessInfo>& entries,DWORD ownSession){
-    size_t slash=cfg.path.find_last_of(L"\\/");std::wstring name=cfg.path.substr(slash==std::wstring::npos?0:slash+1);
-    if(name.empty())return Presence::Unknown;bool unknown=false;
-    for(const auto& p:entries){if(_wcsicmp(name.c_str(),p.name.c_str()))continue;
+    size_t slash=cfg.path.find_last_of(L"\\/");const wchar_t* name=cfg.path.c_str()+(slash==std::wstring::npos?0:slash+1);
+    if(!*name)return Presence::Unknown;bool unknown=false;
+    for(const auto& p:entries){if(_wcsicmp(name,p.name.c_str()))continue;
         if(!p.identifiable){unknown=true;continue;}if(p.session!=ownSession)continue;
         if(!_wcsicmp(cfg.path.c_str(),p.path.c_str()))return Presence::Present;
     }return unknown?Presence::Unknown:Presence::Absent;
@@ -439,22 +443,32 @@ static bool (*scanProcesses)(const Config&,Presence&,Presence&)=Scan;
 static bool ScanRuleProcesses(std::vector<ProcessInfo>& entries,DWORD& ownSession){
     if(!ProcessIdToSessionId(GetCurrentProcessId(),&ownSession))return false;
     struct IgnoreCase {
-        bool operator()(const std::wstring& a,const std::wstring& b)const{return _wcsicmp(a.c_str(),b.c_str())<0;}
+        using is_transparent=void;
+        bool operator()(const std::wstring& a,const std::wstring& b)const{return (*this)(a.c_str(),b.c_str());}
+        bool operator()(const std::wstring& a,const wchar_t* b)const{return (*this)(a.c_str(),b);}
+        bool operator()(const wchar_t* a,const std::wstring& b)const{return (*this)(a,b.c_str());}
+        bool operator()(const wchar_t* a,const wchar_t* b)const{return _wcsicmp(a,b)<0;}
     };
-    std::map<std::wstring,bool,IgnoreCase> names;
-    auto add=[&](const Config& rule){
-        if(!rule.path.empty())names.emplace(rule.path.substr(rule.path.find_last_of(L"\\/")+1),true);
+    static std::set<std::wstring,IgnoreCase> names;
+    static unsigned indexedRevision=UINT_MAX;
+    auto basename=[](const Config& rule){
+        const auto slash=rule.path.find_last_of(L"\\/");
+        return rule.path.c_str()+(slash==std::wstring::npos?0:slash+1);
     };
-    if(config.enabled)for(const auto& rule:foregroundRules)add(rule);
-    if(policy.active)add(session);
-    if(names.empty())return true;
+    if(indexedRevision!=ruleRevision){
+        names.clear();
+        for(const auto& rule:foregroundRules)if(!rule.path.empty())names.emplace(basename(rule));
+        indexedRevision=ruleRevision;
+    }
+    const wchar_t* activeName=policy.active?basename(session):L"";
+    if((!config.enabled||names.empty())&&!*activeName)return true;
     HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
     if(snapshot==INVALID_HANDLE_VALUE)return false;
     PROCESSENTRY32W item={sizeof(item)};
     bool ok=Process32FirstW(snapshot,&item)!=FALSE;
     if(ok)do{
-        if(!names.count(item.szExeFile))continue;
-        ProcessInfo info;info.name=item.szExeFile;
+        if((!config.enabled||!names.count(item.szExeFile))&&_wcsicmp(activeName,item.szExeFile))continue;
+        ProcessInfo info;info.name=item.szExeFile;info.pid=item.th32ProcessID;
         const bool known=ProcessIdToSessionId(item.th32ProcessID,&info.session)!=FALSE;
         if(known&&info.session!=ownSession)continue;
         HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,item.th32ProcessID);
@@ -469,6 +483,20 @@ static bool ScanRuleProcesses(std::vector<ProcessInfo>& entries,DWORD& ownSessio
     return ok&&end==ERROR_NO_MORE_FILES;
 }
 static bool (*scanRuleProcesses)(std::vector<ProcessInfo>&,DWORD&)=ScanRuleProcesses;
+static void WatchActiveGame(const std::vector<ProcessInfo>& entries,DWORD ownSession){
+    for(const auto& entry:entries){
+        if(!entry.pid||!entry.identifiable||entry.session!=ownSession||
+           _wcsicmp(entry.path.c_str(),session.path.c_str()))continue;
+        HANDLE process=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,entry.pid);
+        if(!process)continue;
+        wchar_t path[1024];DWORD length=1024;
+        if(QueryFullProcessImageNameW(process,0,path,&length)&&!_wcsicmp(path,session.path.c_str())&&
+           WaitForSingleObject(process,0)==WAIT_TIMEOUT){
+            activeGameProcess=process;return;
+        }
+        CloseHandle(process);
+    }
+}
 static void Tick(){
     ULONGLONG now=GetTickCount64();
     if(preview){if(now>=previewUntil&&now>=retryAt){if(!Restore())retryAt=now+3000;}return;}
@@ -477,16 +505,26 @@ static void Tick(){
         if((!config.enabled&&!policy.active)||now<nextPoll)return;
         nextPoll=now+1000;
         if(now<retryAt)return;
-        std::vector<ProcessInfo> entries;DWORD ownSession=0;
+        if(activeGameProcess){
+            if(policy.active&&config.enabled&&WaitForSingleObject(activeGameProcess,0)==WAIT_TIMEOUT)return;
+            ReleaseActiveGameProcess();
+        }
+        static std::vector<ProcessInfo> entries;entries.clear();DWORD ownSession=0;
         if(!scanRuleProcesses(entries,ownSession))return;
-        if(policy.active&&config.enabled&&MatchPath(session,entries,ownSession)!=Presence::Absent)return;
+        if(policy.active&&config.enabled){
+            const auto state=MatchPath(session,entries,ownSession);
+            if(state==Presence::Present)WatchActiveGame(entries,ownSession);
+            if(state!=Presence::Absent)return;
+        }
         const Config* match=nullptr;
-        if(config.enabled){
-            const auto* foreground=MatchForegroundRule(foregroundExecutable());
-            if(foreground&&!foreground->path.empty()&&MatchPath(*foreground,entries,ownSession)==Presence::Present)
-                match=foreground;
-            else for(const auto& rule:foregroundRules)
-                if(!rule.path.empty()&&MatchPath(rule,entries,ownSession)==Presence::Present){match=&rule;break;}
+        if(config.enabled&&!entries.empty()){
+            for(const auto& rule:foregroundRules){
+                if(rule.path.empty()||MatchPath(rule,entries,ownSession)!=Presence::Present)continue;
+                if(!match){match=&rule;continue;}
+                const auto* foreground=MatchForegroundRule(foregroundExecutable());
+                if(foreground&&MatchPath(*foreground,entries,ownSession)==Presence::Present)match=foreground;
+                break;
+            }
         }
         if(policy.active){
             if(match){if(!SwitchActiveRule(*match))retryAt=now+3000;}
@@ -534,5 +572,5 @@ static void Init(){
     if(legacy){CloseHandle(legacy);config.enabled=false;Note(L"旧版分辨率工具正在运行，请先退出旧版");return;}
     status=config.enabled?L"自动切换已启用，等待目标程序":L"自动切换已关闭";
 }
-static void Shutdown(){if(policy.active||preview)Restore();}
+static void Shutdown(){if(policy.active||preview)Restore();ReleaseActiveGameProcess();}
 }

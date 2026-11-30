@@ -136,6 +136,11 @@ static void ForegroundRuleTests(){
     config=a;
     fakeForegroundPath=a.path;Tick();
     Check(policy.active&&fakeMode.mode.dmPelsWidth==2880,"foreground_first_rule_applies");
+    activeGameProcess=CreateEventW(NULL,TRUE,FALSE,NULL);
+    fakeForegroundPath=b.path;nextPoll=0;Tick();
+    Check(activeGameProcess&&policy.active&&fakeMode.mode.dmPelsWidth==2880,
+        "active_process_wait_handle_retains_mode_without_snapshot");
+    if(activeGameProcess)SetEvent(activeGameProcess);
     fakeBackgroundPath=a.path;
     fakeForegroundPath=b.path;nextPoll=0;Tick();
     Check(policy.active&&fakeMode.mode.dmPelsWidth==2880,"foreground_background_process_retains_game_resolution");

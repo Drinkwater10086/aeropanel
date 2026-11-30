@@ -46,10 +46,13 @@ static bool ConnectedApi(const ApiChannel& channel){
 static void ReadRawPresent(const std::string& line);
 static void ReadApiChannel(ApiChannel& channel){
  if(!ConnectedApi(channel))return;DWORD available=0;char buffer[4096];
+ std::string line;
  for(int i=0;i<8&&PeekNamedPipe(channel.pipe,NULL,0,NULL,&available,NULL)&&available;++i){DWORD got=0;
   if(!ReadFile(channel.pipe,buffer,std::min<DWORD>(available,sizeof(buffer)),&got,NULL)||!got)break;
-  channel.pending.append(buffer,got);size_t end;
-  while((end=channel.pending.find('\n'))!=std::string::npos){std::string line=channel.pending.substr(0,end);channel.pending.erase(0,end+1);
+  channel.pending.append(buffer,got);size_t start=0,end;
+  while((end=channel.pending.find('\n',start))!=std::string::npos){
+   line.assign(channel.pending,start,end-start);start=end+1;
+   if(line.rfind("PRESENT,",0)==0){ReadRawPresent(line);continue;}
    DWORD pid=0;unsigned long long created=0;unsigned mask=0;
    if(sscanf(line.c_str(),"API,%lu,%llu,%u",&pid,&created,&mask)==3&&pid&&created&&mask&&!(mask&~127u)){
     if(apiidentity::ProcessIdentity(pid)!=created)continue;
@@ -80,10 +83,10 @@ static void ReadApiChannel(ApiChannel& channel){
    }else if(&channel==&apiBroker&&line=="HWERROR")Log(L"LibreHardwareMonitor hardware worker unavailable.");
    else if(line=="ELEVATED,1")Log(L"Graphics API broker elevation verified.");
    else if(&channel==&apiBroker&&line=="TRACE_READY,0"){traceFailed=true;Log(L"Combined API trace unavailable; starting ordinary fallback.");}
-   else if(line.rfind("PRESENT,",0)==0)ReadRawPresent(line);
    else if(line.rfind("PROVIDER,",0)==0){std::wstring message=L"API trace "+Wide(line.c_str(),line.size());Log(message.c_str());}
    else if(line=="READY,0")Log(L"Graphics API detection unavailable; retaining present-runtime fallback.");
   }
+  if(start)channel.pending.erase(0,start);
   if(channel.pending.size()>8192)channel.pending.clear();
  }
 }

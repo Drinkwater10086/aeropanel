@@ -225,11 +225,14 @@ static void RestorePosition() {
     if(IsIconic(panel))ShowWindow(panel,SW_SHOWNOACTIVATE);
     SetWindowPos(panel,HWND_TOPMOST,xPos,yPos,panelWidth,panelHeight,SWP_NOACTIVATE|SWP_SHOWWINDOW);
 }
+static int graphStyle=0,graphScope=0;
 static void LoadSettings() {
     sensorSelection.clear();
     xPos=Setting(L"X",0);yPos=Setting(L"Y",0);panelWidth=Clamp(Setting(L"Width",700),320,3000);
     panelHeight=Clamp(Setting(L"Height",420),160,2000);interval=Clamp(Setting(L"RefreshMs",1000),250,5000);
     drawGraphs=Setting(L"Graphs",1)!=0;
+    graphStyle=Setting(L"GraphStyle",0);
+    graphScope=Setting(L"GraphScope",0);
     transparentBackground=Setting(L"Transparent",1)!=0;
     compactStyle=Setting(L"CompactStyle",1)!=0;
     clickThrough=Setting(L"ClickThrough",1)!=0;
@@ -289,7 +292,7 @@ static void DrawCurve(HDC dc,const Sensor& sensor,int x,int y,int width,int heig
     }
     if(high==low){double pad=std::max(1.0,fabs(low)*0.05);low-=pad;high+=pad;}
     else {double pad=(high-low)*0.08;low-=pad;high+=pad;}
-    int mode=styleOverride>=0?styleOverride:Setting(L"GraphStyle",0);
+    int mode=styleOverride>=0?styleOverride:graphStyle;
     HPEN pen=CreatePen(PS_SOLID,2,color);HGDIOBJ oldPen=SelectObject(dc,pen);bool start=true;int i=0;
     int count=(int)it->second.size(),previousX=0,previousY=0;
     for(float v:it->second){int px=x+2+(60-count+i++)*(width-5)/59;
@@ -306,7 +309,6 @@ static void DrawCurve(HDC dc,const Sensor& sensor,int x,int y,int width,int heig
 static void PaintCompact(HDC dc,RECT rect) {
     HFONT old=(HFONT)SelectObject(dc,osdFont);SetBkMode(dc,TRANSPARENT);
     std::map<int,std::vector<const Sensor*>> groups;
-    int graphScope=Setting(L"GraphScope",0);
     auto hasGraph=[&](const Sensor& s){return drawGraphs&&(graphScope==1||s.source==0x50||s.source==0x51);};
     int extra=11000;
     for(const Sensor& s:sensors)if(s.selected&&!hasGraph(s)){int group=extra++;
@@ -473,9 +475,86 @@ static HWND SettingControl(HWND h,const wchar_t* cls,const wchar_t* text,int id,
 }
 #include "ResolutionUI.h"
 
+static constexpr int overlayHotkeyId=101;
+static constexpr UINT overlayModifiers=MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN;
+static UINT registeredKey=0,registeredModifiers=0;
+static UINT editedKey=VK_F10,editedModifiers=MOD_CONTROL|MOD_ALT;
+static bool hotkeyEdited=false;
+
+static bool SetOverlayHotkey(UINT key,UINT modifiers){
+    if(key&&(key>254||!modifiers||(modifiers&~overlayModifiers)))return false;
+    if(key==registeredKey&&(!key||modifiers==registeredModifiers))return true;
+    const UINT oldKey=registeredKey,oldModifiers=registeredModifiers;
+    if(oldKey)UnregisterHotKey(panel,overlayHotkeyId);
+    registeredKey=registeredModifiers=0;
+    if(key&&!RegisterHotKey(panel,overlayHotkeyId,modifiers|MOD_NOREPEAT,key)){
+        if(oldKey&&RegisterHotKey(panel,overlayHotkeyId,oldModifiers|MOD_NOREPEAT,oldKey)){
+            registeredKey=oldKey;registeredModifiers=oldModifiers;
+        }
+        return false;
+    }
+    registeredKey=key;registeredModifiers=modifiers;
+    return true;
+}
+static void RegisterOverlayHotkey(){
+    const UINT key=GetPrivateProfileIntW(L"Hotkey",L"Key",VK_F10,iniPath);
+    const UINT modifiers=GetPrivateProfileIntW(L"Hotkey",L"Modifiers",MOD_CONTROL|MOD_ALT,iniPath);
+    Log(SetOverlayHotkey(key,modifiers)?L"Overlay hotkey configuration applied.":
+        L"Overlay hotkey unavailable: invalid or already registered.");
+}
+static void ShowHotkeyEdit(HWND h){
+    std::wstring name;
+    if(!editedKey)name=L"未设置";
+    else{
+        if(editedModifiers&MOD_CONTROL)name+=L"Ctrl + ";
+        if(editedModifiers&MOD_ALT)name+=L"Alt + ";
+        if(editedModifiers&MOD_SHIFT)name+=L"Shift + ";
+        if(editedModifiers&MOD_WIN)name+=L"Win + ";
+        wchar_t keyName[64]={};
+        const UINT scan=MapVirtualKeyW(editedKey,MAPVK_VK_TO_VSC_EX);
+        const LONG keyData=(LONG)((scan&255)<<16)|((scan&0xff00)?(1L<<24):0);
+        if(GetKeyNameTextW(keyData,keyName,64))name+=keyName;
+        else name+=std::to_wstring(editedKey);
+    }
+    SetDlgItemTextW(h,49,name.c_str());
+}
+static bool CaptureOverlayHotkey(const MSG& msg){
+    if(!picker||msg.hwnd!=GetDlgItem(picker,49)||
+       (msg.message!=WM_KEYDOWN&&msg.message!=WM_SYSKEYDOWN))return false;
+    const UINT key=(UINT)msg.wParam;
+    if(key==VK_CONTROL||key==VK_SHIFT||key==VK_MENU||key==VK_LWIN||key==VK_RWIN)return true;
+    UINT mods=0;
+    if(GetKeyState(VK_CONTROL)<0)mods|=MOD_CONTROL;
+    if(GetKeyState(VK_MENU)<0)mods|=MOD_ALT;
+    if(GetKeyState(VK_SHIFT)<0)mods|=MOD_SHIFT;
+    if(GetKeyState(VK_LWIN)<0||GetKeyState(VK_RWIN)<0)mods|=MOD_WIN;
+    if(key==VK_ESCAPE&&!mods){SetFocus(GetDlgItem(picker,13));return true;}
+    if(!mods||key>254)return true;
+    editedKey=key;editedModifiers=mods;hotkeyEdited=true;
+    ShowHotkeyEdit(picker);return true;
+}
+static bool SaveHotkeyEdit(HWND h){
+    if(!hotkeyEdited)return true;
+    const UINT oldKey=GetPrivateProfileIntW(L"Hotkey",L"Key",VK_F10,iniPath);
+    const UINT oldMods=GetPrivateProfileIntW(L"Hotkey",L"Modifiers",MOD_CONTROL|MOD_ALT,iniPath);
+    if(!SetOverlayHotkey(editedKey,editedModifiers)){
+        MessageBoxW(h,L"这个快捷键无法注册，可能已被系统或其他程序占用。请选择其他组合。",L"浮窗快捷键",MB_ICONWARNING);
+        return false;
+    }
+    auto write=[](UINT key,UINT mods){
+        return WritePrivateProfileStringW(L"Hotkey",L"Key",std::to_wstring(key).c_str(),iniPath)&&
+            WritePrivateProfileStringW(L"Hotkey",L"Modifiers",std::to_wstring(mods).c_str(),iniPath);
+    };
+    if(!write(editedKey,editedModifiers)){
+        write(oldKey,oldMods);SetOverlayHotkey(oldKey,oldMods);
+        MessageBoxW(h,L"无法保存快捷键，请检查 AeroPanel.ini 是否可写。",L"浮窗快捷键",MB_ICONERROR);
+        return false;
+    }
+    hotkeyEdited=false;return true;
+}
 static void SelectSettingsSection(int section){
     settingsSection=section;
-    for(int id=10;id<=47;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
+    for(int id=10;id<=50;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
     resolutionui::Show(section==1);
     resolutionui::Status();
     RedrawWindow(picker,NULL,NULL,RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -528,7 +607,9 @@ static void LayoutPicker(HWND h){
     place(37,right,px(262),rightWidth/2,px(25));place(38,right+rightWidth/2,px(262),rightWidth/2,px(25));
     place(35,right,px(304),rightWidth,px(25));
     place(44,right,px(346),px(180),px(24));place(39,right+px(196),px(342),rightWidth-px(196),px(26));
-    place(46,right,px(388),rightWidth,px(60));place(45,right,px(462),rightWidth,px(50));place(47,right,px(514),rightWidth,px(24));
+    place(46,right,px(388),rightWidth,px(52));
+    place(48,right,px(448),px(109),px(28));place(49,right+px(112),px(445),rightWidth-px(181),px(29));place(50,right+rightWidth-px(63),px(445),px(63),px(29));
+    place(45,right,px(480),rightWidth,px(43));place(47,right,px(527),rightWidth,px(24));
     if(batch)EndDeferWindowPos(batch);
     SetWindowPos(GetDlgItem(h,80),NULL,px(12),px(5),px(150),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
     SetWindowPos(GetDlgItem(h,81),NULL,px(174),px(5),px(170),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
@@ -592,6 +673,15 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SettingControl(h,L"STATIC",L"目标 PID (0 自动)",44,344,346,180,24);
         SettingControl(h,L"EDIT",std::to_wstring(configuredTarget).c_str(),39,540,342,166,26,WS_BORDER|ES_NUMBER);
         SettingControl(h,L"STATIC",FrameSettingsStatus().c_str(),46,344,388,366,60);
+        SettingControl(h,L"STATIC",L"点击录入",48,0,0,1,1);
+        HWND hotkey=SettingControl(h,L"EDIT",L"",49,0,0,1,1,WS_BORDER|ES_READONLY|WS_TABSTOP);
+        SetWindowLongPtrW(hotkey,GWL_EXSTYLE,GetWindowLongPtrW(hotkey,GWL_EXSTYLE)|WS_EX_CLIENTEDGE);
+        SetWindowPos(hotkey,NULL,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        SendMessageW(hotkey,EM_SETLIMITTEXT,128,0);
+        SettingControl(h,L"BUTTON",L"默认",50,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
+        editedKey=GetPrivateProfileIntW(L"Hotkey",L"Key",VK_F10,iniPath);
+        editedModifiers=GetPrivateProfileIntW(L"Hotkey",L"Modifiers",MOD_CONTROL|MOD_ALT,iniPath);
+        hotkeyEdited=false;ShowHotkeyEdit(h);
         SettingControl(h,L"STATIC",L"60",45,344,462,230,50);
         SendMessageW(GetDlgItem(h,45),WM_SETFONT,(WPARAM)osdFont,TRUE);
         SettingControl(h,L"STATIC",L"F11 全屏 / Esc 返回 · 坐标原点：左上角",47,344,514,366,24);
@@ -655,10 +745,12 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             RedrawWindow(h,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.11\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.12\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
+        if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
         if(id==13){
+            if(!SaveHotkeyEdit(h))return 0;
             for(size_t i=0;i<pickerSnapshot.size();++i)WritePrivateProfileStringW(L"Sensors",pickerSnapshot[i].key.c_str(),SendMessageW(sensorList,LB_GETSEL,i,0)>0?L"1":L"0",iniPath);
             SetLocal(L"GraphStyle",(int)SendMessageW(GetDlgItem(h,30),CB_GETCURSEL,0,0));
             SetLocal(L"GraphScope",(int)SendMessageW(GetDlgItem(h,31),CB_GETCURSEL,0,0));
@@ -674,6 +766,10 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             LoadSettings();if(captureEnabled&&panelVisible)StartFrames();else StopFrames();
             scrollRow=0;ApplyAppearance();RestorePosition();ReadSensors();RefreshPanel();DestroyWindow(h);return 0;}
         if(id==14){DestroyWindow(h);return 0;}
+    }
+    if(m==WM_CTLCOLORSTATIC&&GetDlgCtrlID((HWND)l)==49){
+        HDC dc=(HDC)w;SetBkMode(dc,OPAQUE);SetBkColor(dc,RGB(35,39,45));SetTextColor(dc,RGB(230,240,250));
+        return (LRESULT)settingsBrush;
     }
     if(m==WM_CTLCOLORSTATIC||m==WM_CTLCOLORBTN){HDC dc=(HDC)w;
         PaintSettingsBackground(h,dc,(HWND)l);SetTextColor(dc,RGB(225,230,240));SetBkMode(dc,TRANSPARENT);
@@ -723,17 +819,6 @@ static void SetApiAdmin(bool enabled){
     StopApi();apiAdmin=enabled;if(captureEnabled)StartApi();
     if(enabled&&!apiBroker.process){apiAdmin=false;if(captureEnabled)StartApi();}
     WritePrivateProfileStringW(L"Capture",L"APIAdmin",apiAdmin?L"1":L"0",iniPath);
-}
-static constexpr int overlayHotkeyId=101;
-static void RegisterOverlayHotkey(){
-    UnregisterHotKey(panel,overlayHotkeyId);
-    const UINT key=GetPrivateProfileIntW(L"Hotkey",L"Key",VK_F10,iniPath);
-    const UINT modifiers=GetPrivateProfileIntW(L"Hotkey",L"Modifiers",MOD_CONTROL|MOD_ALT,iniPath);
-    if(!key)return;
-    if(key>254||!modifiers||(modifiers&~(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN))||
-       !RegisterHotKey(panel,overlayHotkeyId,modifiers|MOD_NOREPEAT,key))
-        Log(L"Overlay hotkey unavailable: invalid or already registered.");
-    else Log(L"Overlay hotkey registered.");
 }
 static void ToggleOverlay(){
     panelVisible=!panelVisible;
@@ -822,7 +907,7 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
             }
             resolution::Tick();
         }return 0;
-    case WM_HOTKEY:if(w==overlayHotkeyId)ToggleOverlay();return 0;
+    case WM_HOTKEY:if(w==overlayHotkeyId&&(!picker||GetFocus()!=GetDlgItem(picker,49)))ToggleOverlay();return 0;
     case WM_APP+18:ToggleOverlay();return 0;
     case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
     case WM_MOUSEWHEEL:{int delta=(short)HIWORD(w);int count=0;for(const Sensor& s:sensors)if(s.selected)++count;
@@ -894,6 +979,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
     }
     Log(L"Started: LibreHardwareMonitor sensor reader.");
     MSG msg;int result;while((result=GetMessageW(&msg,NULL,0,0))>0){
+        if(CaptureOverlayHotkey(msg))continue;
         if(picker&&msg.message==WM_KEYDOWN&&(msg.hwnd==picker||IsChild(picker,msg.hwnd))&&
             (msg.wParam==VK_F11||(msg.wParam==VK_ESCAPE&&settingsFullscreen))){
             if(!(msg.lParam&(1L<<30)))ToggleSettingsFullscreen();continue;
