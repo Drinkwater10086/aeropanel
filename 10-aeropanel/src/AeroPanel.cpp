@@ -555,7 +555,7 @@ static bool SaveHotkeyEdit(HWND h){
 }
 static void SelectSettingsSection(int section){
     settingsSection=section;
-    for(int id=10;id<=50;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
+    for(int id=10;id<=52;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
     resolutionui::Show(section==1);
     resolutionui::Status();
     RedrawWindow(picker,NULL,NULL,RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -598,6 +598,7 @@ static void LayoutPicker(HWND h){
     place(15,px(12),px(10),width-px(24),px(24));place(16,px(12),px(44),left,px(24));place(17,right,px(44),rightWidth,px(24));
     place(10,px(12),px(72),left,std::max(px(80),buttons-px(84)));
     place(11,px(12),buttons,px(90),px(30));place(12,px(112),buttons,px(90),px(30));
+    place(51,px(212),buttons,px(100),px(30));place(52,px(322),buttons,px(100),px(30));
     place(13,width-px(202),buttons,px(90),px(30));place(14,width-px(102),buttons,px(90),px(30));
     place(36,right,px(78),rightWidth,px(25));
     place(40,right,px(112),px(110),px(24));place(30,field,px(108),rightWidth-px(124),px(180));
@@ -691,6 +692,8 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         CreateWindowW(L"BUTTON",L"清空",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,112,432,90,30,h,(HMENU)12,appInstance,NULL);
         CreateWindowW(L"BUTTON",L"保存",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,432,432,90,30,h,(HMENU)13,appInstance,NULL);
         CreateWindowW(L"BUTTON",L"取消",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,532,432,90,30,h,(HMENU)14,appInstance,NULL);
+        SettingControl(h,L"BUTTON",L"检查依赖",51,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
+        SettingControl(h,L"BUTTON",L"检查更新",52,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"硬件监控",80,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"分辨率切换",81,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"关于 / 许可",82,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
@@ -745,8 +748,27 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             if(settingsArtworkEnabled)LoadSettingsArtwork();else ReleaseSettingsArtwork();
             RedrawWindow(h,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);return 0;
         }
+        if(id==51||id==52){
+            const bool checkUpdate=id==52;
+            const wchar_t* title=checkUpdate?L"检查更新":L"检查依赖";
+            const std::wstring script=std::wstring(folder)+(checkUpdate?L"\\Start-AeroPanel.ps1":L"\\Check-Environment.ps1");
+            if(GetFileAttributesW(script.c_str())==INVALID_FILE_ATTRIBUTES){
+                MessageBoxW(h,L"缺少检查脚本。请解压完整的 AeroPanel 安装包。",title,MB_ICONWARNING);
+                return 0;
+            }
+            wchar_t systemDirectory[MAX_PATH];
+            const UINT length=GetSystemDirectoryW(systemDirectory,MAX_PATH);
+            if(length&&length<MAX_PATH){
+                const std::wstring powershell=std::wstring(systemDirectory)+L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+                std::wstring arguments=L"-NoProfile -NoExit -ExecutionPolicy Bypass -File \""+script+L"\"";
+                if(checkUpdate)arguments+=L" -CheckOnly";
+                if((INT_PTR)ShellExecuteW(h,L"open",powershell.c_str(),arguments.c_str(),folder,SW_SHOWNORMAL)>32)return 0;
+            }
+            MessageBoxW(h,L"无法启动 Windows PowerShell。",title,MB_ICONWARNING);
+            return 0;
+        }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.14\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.15\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}

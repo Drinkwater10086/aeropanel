@@ -293,6 +293,16 @@ static void UiTests(){
     if(iconInfo.hbmColor)DeleteObject(iconInfo.hbmColor);if(iconInfo.hbmMask)DeleteObject(iconInfo.hbmMask);if(icon)DestroyIcon(icon);
     picker=CreateWindowExW(0,wc.lpszClassName,L"Suite test",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,0,0,750,700,NULL,NULL,appInstance,NULL);
     Check(picker&&GetDlgItem(picker,80)&&GetDlgItem(picker,81)&&GetDlgItem(picker,115),"two_sections_created_in_same_window");
+    for(int width : {720,1200}){
+        SetWindowPos(picker,NULL,0,0,width,700,SWP_NOZORDER|SWP_NOACTIVATE);
+        HWND dependency=GetDlgItem(picker,51),update=GetDlgItem(picker,52);
+        RECT clear={},first={},second={},save={};
+        GetWindowRect(GetDlgItem(picker,12),&clear);
+        GetWindowRect(dependency,&first);GetWindowRect(update,&second);
+        GetWindowRect(GetDlgItem(picker,13),&save);
+        Check(dependency&&update&&clear.right<=first.left&&first.right<=second.left&&second.right<=save.left,
+            width==720?"check_buttons_fit_minimum_width":"check_buttons_fit_resized_window");
+    }
     Check(settingsArtworkDC&&settingsArtworkWidth==640&&settingsArtworkHeight==480,"preblurred_background_loaded_at_fixed_size");
     BITMAP artwork={};GetObjectW(settingsArtworkBitmap,sizeof(artwork),&artwork);
     fprintf(results,"INFO background_bitmap_bytes=%ld runtime_blur_passes=0\n",artwork.bmWidthBytes*artwork.bmHeight);
