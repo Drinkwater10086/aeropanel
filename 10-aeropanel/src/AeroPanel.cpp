@@ -761,14 +761,15 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             if(length&&length<MAX_PATH){
                 const std::wstring powershell=std::wstring(systemDirectory)+L"\\WindowsPowerShell\\v1.0\\powershell.exe";
                 std::wstring arguments=L"-NoProfile -NoExit -ExecutionPolicy Bypass -File \""+script+L"\"";
-                arguments+=checkUpdate?L" -CheckOnly":L" -DownloadMissing";
+                if(checkUpdate)arguments+=L" -UpdateFromProcessId "+std::to_wstring(GetCurrentProcessId());
+                else arguments+=L" -DownloadMissing";
                 if((INT_PTR)ShellExecuteW(h,L"open",powershell.c_str(),arguments.c_str(),folder,SW_SHOWNORMAL)>32)return 0;
             }
             MessageBoxW(h,L"无法启动 Windows PowerShell。",title,MB_ICONWARNING);
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.16\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.17\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -947,6 +948,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
     appInstance=instance;
     int checkExit=0;
     wchar_t path[MAX_PATH];if(!GetModuleFileNameW(NULL,path,MAX_PATH)||wcslen(path)>=MAX_PATH-5)return 1;
+    if(!IsUserAnAdmin()){
+        const INT_PTR result=(INT_PTR)ShellExecuteW(NULL,L"runas",path,command,NULL,SW_SHOWNORMAL);
+        if(result<=32)MessageBoxW(NULL,L"AeroPanel 需要管理员权限才能启动。",L"AeroPanel",MB_ICONWARNING);
+        return result>32?0:1;
+    }
     wcscpy(folder,path);wchar_t* slash=wcsrchr(folder,L'\\');if(!slash)return 1;*slash=0;
     wcscpy(iniPath,path);wchar_t* dot=wcsrchr(iniPath,L'.');if(!dot)return 1;wcscpy(dot,L".ini");
     wcscpy(logPath,path);wcscpy(wcsrchr(logPath,L'.'),L".log");
