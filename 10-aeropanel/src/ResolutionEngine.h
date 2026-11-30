@@ -6,7 +6,7 @@
 #include <io.h>
 #include "ResolutionPolicy.h"
 namespace resolution {
-struct Config {bool enabled=false,automatic=true,startup=false;int platform=2,width=2880,height=2160,refreshHz=0;std::wstring path,monitor;};
+struct Config {bool enabled=false,automatic=true,startup=false,dualMode=false;int platform=2,width=2880,height=2160,refreshHz=0,restoreWidth=0,restoreHeight=0,restoreHz=0;std::wstring path,monitor;};
 struct SavedMode {DWORD magic=0x44535532,version=1;wchar_t device[32]={};DEVMODEW mode={};};
 static Config config,session;
 static Policy policy;
@@ -21,11 +21,36 @@ static std::vector<Config> foregroundRules;
 static ULONGLONG nextDeltaScan=0;
 static Presence ruleDeltaGame=Presence::Unknown,ruleDeltaLauncher=Presence::Unknown;
 static std::wstring RulesPath(){return std::wstring(iniPath)+L".rules";}
+static bool ParseRestoreMode(const std::wstring& text,Config& rule){
+    rule.restoreWidth=rule.restoreHeight=rule.restoreHz=0;
+    if(text.empty())return true;
+    unsigned width=0,height=0,hz=0;int end=0;
+    if(swscanf(text.c_str(),L"%ux%u%n",&width,&height,&end)!=2||end<=0)return false;
+    if(text[end]){
+        int suffix=0;
+        if(text[end]!=L'@'||swscanf(text.c_str()+end+1,L"%u%n",&hz,&suffix)!=1||
+           suffix<=0||text[end+1+suffix]||hz<20||hz>1000)return false;
+    }
+    if(width<320||width>16384||height<200||height>16384)return false;
+    rule.restoreWidth=(int)width;rule.restoreHeight=(int)height;rule.restoreHz=(int)hz;
+    return true;
+}
+static std::wstring RestoreModeText(const Config& rule){
+    if(!rule.restoreWidth)return L"";
+    return std::to_wstring(rule.restoreWidth)+L"x"+std::to_wstring(rule.restoreHeight)+
+        (rule.restoreHz?L"@"+std::to_wstring(rule.restoreHz):L"");
+}
 static void ParseForegroundRule(const wchar_t* text,std::vector<Config>& rules){
     unsigned width=0,height=0,automatic=0;int end=0;
     if(swscanf(text,L"%u,%u,%u,%n",&width,&height,&automatic,&end)!=3||
        end<=0||!text[end]||width<320||width>16384||height<200||height>16384||automatic>1)return;
     Config rule;rule.platform=4;rule.enabled=true;rule.path=text+end;
+    if(rule.path.rfind(L"@dual:1,",0)==0){rule.dualMode=true;rule.path.erase(0,8);}
+    if(rule.path.rfind(L"@restore:",0)==0){
+        const auto end=rule.path.find(L',',9);
+        if(end==std::wstring::npos||!ParseRestoreMode(rule.path.substr(9,end-9),rule))return;
+        rule.path.erase(0,end+1);
+    }
     if(rule.path.rfind(L"@monitor:",0)==0){
         const auto end=rule.path.find(L',',9);
         if(end==std::wstring::npos||end==9||end+1==rule.path.size())return;
@@ -87,7 +112,7 @@ static bool SaveForegroundRules(const std::vector<Config>& rules){
     for(const auto& rule:rules){
         const auto target=rule.platform<3?L"@delta:"+std::to_wstring(rule.platform):rule.path;
         const auto line=std::to_wstring(rule.width)+L","+std::to_wstring(rule.height)+L","+
-            std::to_wstring(rule.automatic)+L","+(rule.monitor.empty()?L"":L"@monitor:"+rule.monitor+L",")+(rule.refreshHz?L"@hz:"+std::to_wstring(rule.refreshHz)+L",":L"")+target+L"\n";
+            std::to_wstring(rule.automatic)+L","+(rule.dualMode?L"@dual:1,":L"")+(rule.restoreWidth?L"@restore:"+RestoreModeText(rule)+L",":L"")+(rule.monitor.empty()?L"":L"@monitor:"+rule.monitor+L",")+(rule.refreshHz?L"@hz:"+std::to_wstring(rule.refreshHz)+L",":L"")+target+L"\n";
         if(fwrite(line.data(),sizeof(wchar_t),line.size(),file)!=line.size()){ok=false;break;}
     }
     if(fflush(file)||_commit(_fileno(file)))ok=false;
@@ -243,23 +268,97 @@ static bool FindMode(const Config& cfg,SavedMode& before,DEVMODEW& target,LONG& 
     if(!found){target=before.mode;target.dmPelsWidth=width;target.dmPelsHeight=height;if(cfg.refreshHz)target.dmDisplayFrequency=(DWORD)cfg.refreshHz;}
     Fields(target);code=display.change(before.device,&target,NULL,CDS_TEST,NULL);return code==DISP_CHANGE_SUCCESSFUL;
 }
+static std::wstring DescribeMode(const DEVMODEW& mode){
+    return std::to_wstring(mode.dmPelsWidth)+L"x"+std::to_wstring(mode.dmPelsHeight)+
+        L" @ "+std::to_wstring(mode.dmDisplayFrequency)+L" Hz / "+
+        std::to_wstring(mode.dmBitsPerPel)+L" bpp, flags="+std::to_wstring(mode.dmDisplayFlags);
+}
+static const wchar_t* DisplayResult(LONG code){
+    switch(code){
+    case DISP_CHANGE_SUCCESSFUL:return L"DISP_CHANGE_SUCCESSFUL";
+    case DISP_CHANGE_RESTART:return L"DISP_CHANGE_RESTART";
+    case DISP_CHANGE_FAILED:return L"DISP_CHANGE_FAILED";
+    case DISP_CHANGE_BADMODE:return L"DISP_CHANGE_BADMODE";
+    case DISP_CHANGE_NOTUPDATED:return L"DISP_CHANGE_NOTUPDATED";
+    case DISP_CHANGE_BADFLAGS:return L"DISP_CHANGE_BADFLAGS";
+    case DISP_CHANGE_BADPARAM:return L"DISP_CHANGE_BADPARAM";
+    case DISP_CHANGE_BADDUALVIEW:return L"DISP_CHANGE_BADDUALVIEW";
+    default:return L"Unknown";
+    }
+}
+static void LogRestoreDetails(const SavedMode& saved,LONG code){
+    static std::wstring previousFailure;
+    static ULONGLONG lastFailureAt=0;
+    static unsigned suppressed=0;
+    DEVMODEW actual={};actual.dmSize=sizeof(actual);
+    const bool available=display.enumerate(saved.device,ENUM_CURRENT_SETTINGS,&actual,0)!=FALSE;
+    auto line=L"Resolution restore: device="+std::wstring(saved.device)+
+        L"; target="+DescribeMode(saved.mode)+L"; readback="+
+        (available?DescribeMode(actual):L"unavailable")+L"; result="+DisplayResult(code)+
+        L" ("+std::to_wstring(code)+L")";
+    const auto now=GetTickCount64();
+    if(code!=DISP_CHANGE_SUCCESSFUL&&line==previousFailure&&now-lastFailureAt<60000){
+        ++suppressed;return;
+    }
+    if(suppressed){line+=L"; repeated failures suppressed="+std::to_wstring(suppressed);suppressed=0;}
+    if(code==DISP_CHANGE_SUCCESSFUL){
+        previousFailure.clear();
+        if(available&&(saved.mode.dmPelsWidth!=actual.dmPelsWidth||
+           saved.mode.dmPelsHeight!=actual.dmPelsHeight||
+           saved.mode.dmDisplayFrequency!=actual.dmDisplayFrequency))
+            line+=L"; warning=driver accepted, readback differs";
+    }else{
+        previousFailure=L"Resolution restore: device="+std::wstring(saved.device)+
+            L"; target="+DescribeMode(saved.mode)+L"; readback="+
+            (available?DescribeMode(actual):L"unavailable")+L"; result="+DisplayResult(code)+
+            L" ("+std::to_wstring(code)+L")";
+        lastFailureAt=now;
+        std::vector<DWORD> rates;
+        for(DWORD i=0;i<4096;++i){
+            DEVMODEW mode={};mode.dmSize=sizeof(mode);
+            if(!display.enumerate(saved.device,i,&mode,0))break;
+            if(mode.dmPelsWidth==saved.mode.dmPelsWidth&&mode.dmPelsHeight==saved.mode.dmPelsHeight&&
+               mode.dmBitsPerPel==saved.mode.dmBitsPerPel)rates.push_back(mode.dmDisplayFrequency);
+        }
+        std::sort(rates.begin(),rates.end());rates.erase(std::unique(rates.begin(),rates.end()),rates.end());
+        line+=L"; supported Hz at target size/depth=";
+        if(rates.empty())line+=L"none reported";
+        else for(size_t i=0;i<rates.size();++i){if(i)line+=L",";line+=std::to_wstring(rates[i]);}
+    }
+    Log(line.c_str());
+}
 static bool Restore(){
     SavedMode saved;if(!LoadRecovery(saved)){Note(L"恢复记录缺失或损坏；保持当前显示模式");return false;}
     Fields(saved.mode);LONG code=display.change(saved.device,&saved.mode,NULL,0,NULL);
-    if(code!=DISP_CHANGE_SUCCESSFUL){Note(L"恢复失败，记录已保留，代码 "+std::to_wstring(code));return false;}
+    LogRestoreDetails(saved,code);
+    if(code!=DISP_CHANGE_SUCCESSFUL){status=L"恢复失败，记录已保留，代码 "+std::to_wstring(code);return false;}
     if(!DeleteFileW(recoveryFile.c_str())){Note(L"模式已恢复，但恢复记录无法清除；自动切换暂停");pendingRecovery=true;return false;}
     preview=false;previewUntil=0;pendingRecovery=false;policy.active=false;
-    Note(L"已恢复切换前的显示模式");return true;
+    Note(L"已恢复为 "+std::to_wstring(saved.mode.dmPelsWidth)+L" × "+std::to_wstring(saved.mode.dmPelsHeight)+L" @ "+std::to_wstring(saved.mode.dmDisplayFrequency)+L" Hz");return true;
 }
 static bool Apply(const Config& value,bool isPreview){
     if(Exists(recoveryFile)){pendingRecovery=true;Note(L"存在恢复记录，请先恢复原显示模式");return false;}
     SavedMode before;DEVMODEW target;LONG code;
     if(!FindMode(value,before,target,code)){Note(L"目标显示模式未通过验证，代码 "+std::to_wstring(code));return false;}
-    if(target.dmPelsWidth==before.mode.dmPelsWidth&&target.dmPelsHeight==before.mode.dmPelsHeight&&target.dmDisplayFrequency==before.mode.dmDisplayFrequency){Note(L"当前模式已是目标模式，无需切换");return false;}
+    const bool explicitRestore=value.restoreWidth&&!isPreview;
+    SavedMode recovery=before;
+    if(explicitRestore){
+        Config desired=value;desired.automatic=false;
+        desired.width=value.restoreWidth;desired.height=value.restoreHeight;desired.refreshHz=value.restoreHz;
+        if(!FindMode(desired,recovery,recovery.mode,code,&before)){
+            Note(L"指定的恢复模式未通过驱动验证，未切换游戏分辨率，代码 "+std::to_wstring(code));return false;
+        }
+    }
+    if(!explicitRestore&&target.dmPelsWidth==before.mode.dmPelsWidth&&target.dmPelsHeight==before.mode.dmPelsHeight&&target.dmDisplayFrequency==before.mode.dmDisplayFrequency){Note(L"当前模式已是目标模式，无需切换");return false;}
     if(!SaveRecovery(before)){Note(L"无法保存恢复记录，已取消切换");return false;}
     original=before;session=value;
     code=display.change(before.device,&target,NULL,0,NULL);
     if(code!=DISP_CHANGE_SUCCESSFUL){pendingRecovery=true;Note(L"切换失败，尝试恢复，代码 "+std::to_wstring(code));Restore();return false;}
+    if(explicitRestore&&!SaveRecovery(recovery)){
+        pendingRecovery=true;
+        Note(L"无法保存指定的恢复模式，尝试恢复切换前的模式");
+        Restore();return false;
+    }
     preview=isPreview;previewUntil=isPreview?GetTickCount64()+15000:0;
     Note(isPreview?L"试用中，15 秒后自动恢复":L"已切换为 "+std::to_wstring(target.dmPelsWidth)+L" × "+std::to_wstring(target.dmPelsHeight)+L" @ "+std::to_wstring(target.dmDisplayFrequency)+L" Hz");return true;
 }
@@ -275,7 +374,7 @@ static bool SwitchActiveRule(const Config& value){
         Note(L"目标显示器不可用，尝试恢复原显示模式");
         Restore();return false;
     }
-    if(_wcsicmp(current.device,baseline.device)){
+    if(_wcsicmp(current.device,baseline.device)||session.restoreWidth||value.restoreWidth){
         if(!Restore()||!Apply(value,false))return false;
         policy.active=true;
         return true;

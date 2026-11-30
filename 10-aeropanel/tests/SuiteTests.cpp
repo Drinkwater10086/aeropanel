@@ -165,6 +165,11 @@ static void ForegroundRuleTests(){
     Check(policy.active&&session.path==b.path&&fakeMode.mode.dmPelsWidth==1920,"path_rule_starts_in_background");
     fakeBackgroundPath.clear();nextPoll=0;Tick();
     Check(!policy.active&&fakeMode.mode.dmPelsWidth==3840,"path_rule_restores_on_game_exit");
+    ResetFake();
+    Config customRestore=a;
+    Check(ParseRestoreMode(L"1920x1080@120",customRestore)&&Apply(customRestore,false)&&Restore()&&
+        fakeMode.mode.dmPelsWidth==1920&&fakeMode.mode.dmPelsHeight==1080&&fakeMode.mode.dmDisplayFrequency==120,
+        "rule_restores_configured_resolution_and_refresh");
     std::vector<Config> largeRules;
     for(int i=0;i<200;++i){
         Config rule=b;
@@ -298,13 +303,16 @@ static void UiTests(){
     SetDlgItemTextW(picker,104,target.c_str());
     SetDlgItemInt(picker,108,1280,FALSE);SetDlgItemInt(picker,110,960,FALSE);
     resolutionui::SelectMonitor(L"test-monitor-id");
+    SendMessageW(GetDlgItem(picker,137),BM_SETCHECK,BST_CHECKED,0);SendMessageW(picker,WM_COMMAND,137,0);
+    SetDlgItemInt(picker,132,3840,FALSE);SetDlgItemInt(picker,134,2160,FALSE);
+    resolutionui::RefreshRates(240,true);
     resolutionui::SelectRefreshRate(144);SendMessageW(picker,WM_COMMAND,127,0);
     resolution::ReadForegroundRules();
     HWND table=GetDlgItem(picker,122);
     Check(SendMessageW(table,LVM_GETITEMCOUNT,0,0)==1&&resolution::foregroundRules.size()==1&&
         resolution::foregroundRules[0].width==1280&&resolution::foregroundRules[0].height==960&&
         resolution::foregroundRules[0].path==target&&resolution::foregroundRules[0].refreshHz==144&&
-        resolution::foregroundRules[0].monitor==L"test-monitor-id","rule_table_create_game_exe_path");
+        resolution::foregroundRules[0].monitor==L"test-monitor-id"&&resolution::foregroundRules[0].dualMode&&resolution::RestoreModeText(resolution::foregroundRules[0])==L"3840x2160@240","rule_table_create_game_exe_path");
     wchar_t cell[1024]={};LVITEMW item={};item.iSubItem=0;item.pszText=cell;item.cchTextMax=1024;
     SendMessageW(table,LVM_GETITEMTEXTW,0,(LPARAM)&item);
     Check(target==cell,"rule_table_virtual_path_cell");

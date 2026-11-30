@@ -58,6 +58,7 @@ PASS delta_rule_save
 PASS delta_rule_channel_persists_separately_from_exe
 PASS path_rule_starts_in_background
 PASS path_rule_restores_on_game_exit
+PASS rule_restores_configured_resolution_and_refresh
 PASS foreground_more_than_24_rules_save
 PASS foreground_large_rule_file_round_trip
 PASS foreground_empty_rule_file_save
@@ -91,7 +92,7 @@ PASS single_exe_extracts_verified_capture_runtime
 PASS existing_capture_runtime_verified_and_reused
 PASS replay_real_delta_force_capture_rows
 PASS real_delta_force_capture_fps_regression
-BENCH percentile_2000_iterations full_sort_ms=88.569 partial_selection_ms=18.750 speed_ratio=4.724
+BENCH percentile_2000_iterations full_sort_ms=93.302 partial_selection_ms=21.962 speed_ratio=4.248
 PASS silver_wolf_tray_icon_resource_loads
 PASS two_sections_created_in_same_window
 PASS preblurred_background_loaded_at_fixed_size
@@ -112,4 +113,4 @@ PASS fullscreen_exit_restores_window
 PASS closing_settings_releases_fonts
 PASS closing_settings_releases_artwork_and_icons
 PASS repeated_settings_open_close_does_not_accumulate_gdi_objects
-SUMMARY passed=111 failed=0
+SUMMARY passed=112 failed=0
