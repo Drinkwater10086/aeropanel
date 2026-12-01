@@ -1,5 +1,5 @@
 #pragma once
-#ifdef AEROPANEL_PREVIEW
+#if 1 // Browser video bridge retired from both release channels.
 namespace videoBridge {
 static constexpr ULONGLONG received=0;
 static constexpr double fps=0,ms=0,average=0,low=0;

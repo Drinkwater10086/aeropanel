@@ -476,13 +476,51 @@ static HICON CreateTrayIcon() {
     ICONINFO icon={};icon.fIcon=TRUE;icon.hbmColor=image;icon.hbmMask=mask;HICON result=CreateIconIndirect(&icon);
     DeleteObject(image);DeleteObject(mask);return result;
 }
+#ifdef AEROPANEL_PREVIEW
+static constexpr UINT_PTR trayPreferenceTimer=3;
+static unsigned trayPreferenceAttempts=0;
+static bool EnsureTrayPreference(){
+    wchar_t executable[MAX_PATH];
+    const DWORD length=GetModuleFileNameW(NULL,executable,MAX_PATH);
+    if(!length||length>=MAX_PATH)return false;
+    HKEY root=NULL;
+    if(RegOpenKeyExW(HKEY_CURRENT_USER,L"Control Panel\\NotifyIconSettings",0,KEY_ENUMERATE_SUB_KEYS,&root)!=ERROR_SUCCESS)
+        return false;
+    bool found=false,ok=true;
+    for(DWORD index=0;;++index){
+        wchar_t name[256];DWORD count=256;
+        const LSTATUS result=RegEnumKeyExW(root,index,name,&count,NULL,NULL,NULL,NULL);
+        if(result==ERROR_NO_MORE_ITEMS)break;
+        if(result!=ERROR_SUCCESS)continue;
+        HKEY entry=NULL;
+        if(RegOpenKeyExW(root,name,0,KEY_QUERY_VALUE|KEY_SET_VALUE,&entry)!=ERROR_SUCCESS)continue;
+        wchar_t path[MAX_PATH]={};DWORD size=sizeof(path);
+        if(RegGetValueW(entry,NULL,L"ExecutablePath",RRF_RT_REG_SZ,NULL,path,&size)==ERROR_SUCCESS&&
+           !_wcsicmp(path,executable)){
+            found=true;
+            DWORD promoted=0;size=sizeof(promoted);
+            if(RegGetValueW(entry,NULL,L"IsPromoted",RRF_RT_REG_DWORD,NULL,&promoted,&size)!=ERROR_SUCCESS||promoted!=1){
+                promoted=1;
+                if(RegSetValueExW(entry,L"IsPromoted",0,REG_DWORD,(const BYTE*)&promoted,sizeof(promoted))!=ERROR_SUCCESS)ok=false;
+            }
+        }
+        RegCloseKey(entry);
+    }
+    RegCloseKey(root);
+    return found&&ok;
+}
+#endif
 static void AddTray() {
     if(!trayIcon)trayIcon=CreateTrayIcon();
     ZeroMemory(&trayData,sizeof(trayData));trayData.cbSize=sizeof(trayData);trayData.hWnd=panel;trayData.uID=1;
     trayData.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP|NIF_SHOWTIP;trayData.uCallbackMessage=TRAY_MESSAGE;trayData.hIcon=trayIcon;
     wcscpy(trayData.szTip,L"AeroPanel · 单击打开设置，右键菜单");
     trayAdded=Shell_NotifyIconW(NIM_ADD,&trayData)!=FALSE;
-    if(trayAdded){trayData.uVersion=NOTIFYICON_VERSION_4;Shell_NotifyIconW(NIM_SETVERSION,&trayData);Log(L"Tray icon added.");}
+    if(trayAdded){trayData.uVersion=NOTIFYICON_VERSION_4;Shell_NotifyIconW(NIM_SETVERSION,&trayData);Log(L"Tray icon added.");
+#ifdef AEROPANEL_PREVIEW
+        trayPreferenceAttempts=0;SetTimer(panel,trayPreferenceTimer,1000,NULL);
+#endif
+    }
     else Log(L"Tray icon add failed; will retry.");
 }
 static void DeleteTray() {if(trayAdded)Shell_NotifyIconW(NIM_DELETE,&trayData);trayAdded=false;}
@@ -791,7 +829,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.20\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.21\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -940,6 +978,12 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){
     case WM_TIMER:
         if(quitAt&&GetTickCount64()>=quitAt){DestroyWindow(h);return 0;}
+#ifdef AEROPANEL_PREVIEW
+        if(w==trayPreferenceTimer){
+            if(EnsureTrayPreference()||++trayPreferenceAttempts>=10)KillTimer(h,trayPreferenceTimer);
+            return 0;
+        }
+#endif
         if(w==1){if(panelVisible||picker)ReadSensors();if(panelVisible)RefreshPanel();if(!trayAdded)AddTray();}
         if(w==2){
             static ULONGLONG nextFramePoll=0;
