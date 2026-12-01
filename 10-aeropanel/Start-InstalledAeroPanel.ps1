@@ -2,7 +2,7 @@ param([switch]$CheckOnly,[switch]$Enable,[switch]$Disable,[switch]$Status)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 $parent=Split-Path $root
-if((Split-Path $parent -Leaf) -eq 'versions' -and (Split-Path $root -Leaf) -match '^v\d+\.\d+\.\d+$'){
+if((Split-Path $parent -Leaf) -eq 'versions' -and (Split-Path $root -Leaf) -match '^v\d+\.\d+\.\d+(-preview\.\d+)?$'){
  $root=Split-Path $parent
 }
 if($Enable -or $Disable -or $Status){

@@ -1,4 +1,13 @@
 #pragma once
+#ifdef AEROPANEL_PREVIEW
+namespace videoBridge {
+static constexpr ULONGLONG received=0;
+static constexpr double fps=0,ms=0,average=0,low=0;
+static void Start(){}
+static void Stop(){}
+static void Poll(){}
+}
+#else
 
 namespace videoBridge {
 static SOCKET listener=INVALID_SOCKET, client=INVALID_SOCKET;
@@ -103,3 +112,5 @@ static void Poll(){
     reply(accepted);
 }
 }
+
+#endif

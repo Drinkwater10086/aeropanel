@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <tlhelp32.h>
+#include <evntrace.h>
 #include <string_view>
 #include <charconv>
 // PresentMon 2.3.1 --output_stdout --v1_metrics, verified against actual CSV.
@@ -13,6 +14,7 @@ static std::deque<double> frameTimes;
 static double totalMs=0;
 static unsigned long long totalFrames=0;
 static ULONGLONG lastFrameTick=0,captureStarted=0;
+static bool captureSilenceLogged=false, presentSessionPending=false;
 static std::wstring fpsStatus=L"FPS：正在启动采集";
 struct RecentFrame{double ms;ULONGLONG tick;};
 struct FrameStream{std::wstring name,runtime;std::deque<RecentFrame> recent;ULONGLONG last=0;};
@@ -236,7 +238,14 @@ static void ReadFrames(){
     }
     ULONGLONG now=GetTickCount64();for(auto it=streams.begin();it!=streams.end();)if(now-it->second.last>10000)it=streams.erase(it);else ++it;
     SelectFrameStream();DWORD code=0;
-    if(pidColumn<0&&now-lastFrameTick>2500&&now-captureStarted>8000)fpsStatus=L"帧率数据暂不可用：采集器未收到画面帧";
+    if(pidColumn<0&&now-lastFrameTick>2500&&now-captureStarted>8000){
+        fpsStatus=L"帧率数据暂不可用：采集器未收到画面帧";
+        if(!captureSilenceLogged){
+            captureSilenceLogged=true;
+            Log((L"PresentMon running without a CSV header; foreground="+foregroundName+
+                 L" PID="+std::to_wstring(lastForeground)).c_str());
+        }
+    }
     if(GetExitCodeProcess(fpsProcess,&code)&&code!=STILL_ACTIVE){
         CloseHandle(fpsProcess);fpsProcess=NULL;if(fpsPipe)CloseHandle(fpsPipe);fpsPipe=NULL;
         if(fpsErrorPipe)CloseHandle(fpsErrorPipe);fpsErrorPipe=NULL;if(fpsJob)CloseHandle(fpsJob);fpsJob=NULL;
@@ -248,11 +257,16 @@ static std::wstring PresentMonPath(){return std::wstring(folder)+L"\\runtime\\Pr
 static std::wstring SessionName(){return L"AeroPanel-"+std::to_wstring(GetCurrentProcessId());}
 static void StopFrames(){
     StopApi();
+    if(presentSessionPending){
+        EVENT_TRACE_PROPERTIES properties={};
+        properties.Wnode.BufferSize=sizeof(properties);
+        const auto session=SessionName();
+        const ULONG result=ControlTraceW(0,session.c_str(),&properties,EVENT_TRACE_CONTROL_STOP);
+        presentSessionPending=result!=ERROR_SUCCESS&&result!=ERROR_WMI_INSTANCE_NOT_FOUND;
+        if(presentSessionPending)Log((L"PresentMon ETW session stop failed: "+session+
+            L" Windows error "+std::to_wstring(result)).c_str());
+    }
     if(!fpsProcess)return;
-    std::wstring command=L"\""+PresentMonPath()+L"\" --session_name "+SessionName()+L" --terminate_existing_session";
-    STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={};si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
-    if(CreateProcessW(PresentMonPath().c_str(),&command[0],NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,folder,&si,&pi)){
-        WaitForSingleObject(pi.hProcess,3000);CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
     if(WaitForSingleObject(fpsProcess,3000)==WAIT_TIMEOUT)TerminateProcess(fpsProcess,0);
     CloseHandle(fpsProcess);fpsProcess=NULL;if(fpsPipe)CloseHandle(fpsPipe);fpsPipe=NULL;
     if(fpsErrorPipe)CloseHandle(fpsErrorPipe);fpsErrorPipe=NULL;if(fpsJob)CloseHandle(fpsJob);fpsJob=NULL;
@@ -269,7 +283,7 @@ static void StartFrames(){
     HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,NULL);
     // Keep display tracking: Delta Force emits Runtime=Other kernel presents,
     // which disappear with --no_track_display (verified with the actual game).
-    std::wstring command=L"\""+PresentMonPath()+L"\" --output_stdout --v1_metrics --no_console_stats --no_track_input --no_track_gpu --session_name "+SessionName();
+    std::wstring command=L"\""+PresentMonPath()+L"\" --output_stdout --v1_metrics --no_console_stats --no_track_input --no_track_gpu --stop_existing_session --session_name "+SessionName();
     STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={};si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
     si.hStdOutput=writePipe;si.hStdError=errorWrite;si.hStdInput=input;
     BOOL ok=CreateProcessW(PresentMonPath().c_str(),&command[0],NULL,NULL,TRUE,CREATE_NO_WINDOW|CREATE_SUSPENDED,NULL,folder,&si,&pi);
@@ -277,6 +291,7 @@ static void StartFrames(){
     if(!ok){CloseHandle(fpsPipe);CloseHandle(fpsErrorPipe);fpsPipe=fpsErrorPipe=NULL;fpsStatus=L"FPS：无法启动采集器";return;}
     fpsJob=CreateJobObjectW(NULL,NULL);if(fpsJob){JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit={};limit.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(fpsJob,JobObjectExtendedLimitInformation,&limit,sizeof(limit));AssignProcessToJobObject(fpsJob,pi.hProcess);}
+    captureSilenceLogged=false;presentSessionPending=true;
     fpsProcess=pi.hProcess;ResumeThread(pi.hThread);CloseHandle(pi.hThread);
     csvPending.clear();errorPending.clear();lastCaptureError.clear();pidColumn=msColumn=appColumn=chainColumn=runtimeColumn=-1;
     frameTimes.clear();streams.clear();activeStream={0,""};totalMs=0;totalFrames=0;lastFrameTick=0;captureStarted=GetTickCount64();fpsStatus=L"FPS：正在等待帧事件";

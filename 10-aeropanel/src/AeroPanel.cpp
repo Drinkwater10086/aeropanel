@@ -778,7 +778,12 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             if(length&&length<MAX_PATH){
                 const std::wstring powershell=std::wstring(systemDirectory)+L"\\WindowsPowerShell\\v1.0\\powershell.exe";
                 std::wstring arguments=L"-NoProfile -NoExit -ExecutionPolicy Bypass -File \""+script+L"\"";
-                if(checkUpdate)arguments+=L" -UpdateFromProcessId "+std::to_wstring(GetCurrentProcessId());
+                if(checkUpdate){
+                    const int channel=MessageBoxW(h,L"选择更新渠道：\n是：稳定版\n否：预览版\n取消：返回",title,MB_YESNOCANCEL|MB_ICONQUESTION);
+                    if(channel!=IDYES&&channel!=IDNO)return 0;
+                    arguments+=L" -UpdateFromProcessId "+std::to_wstring(GetCurrentProcessId())+
+                        (channel==IDYES?L" -Channel Stable":L" -Channel Preview");
+                }
                 else arguments+=L" -DownloadMissing";
                 if((INT_PTR)ShellExecuteW(h,L"open",powershell.c_str(),arguments.c_str(),folder,SW_SHOWNORMAL)>32)return 0;
             }
@@ -786,7 +791,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.19\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.20\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
