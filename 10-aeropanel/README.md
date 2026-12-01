@@ -1,4 +1,4 @@
-# AeroPanel v3.0.18
+# AeroPanel v3.0.19
 
 使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、便携构建脚本、112 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
 
@@ -59,3 +59,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-AeroPanel.ps1
 设置页的「检查依赖」发现 PawnIO 缺失时会尝试自动下载已验证的官方安装包，优先使用 GitProxy，失败后改用 GitHub。下载完成后可选择打开安装向导。命令行可加 `-DownloadMissing` 启用同样的流程。
 
 设置页的「检查更新」发现新版后会自动下载并验证，然后正常退出旧版、迁移设置和规则，并启动新版。AeroPanel 默认通过 Windows UAC 请求管理员权限，以便启动 PresentMon 帧采集。
+
+开机自启：在「设置 → 分辨率切换」勾选「开机自启（登录 Windows 后）」并保存。取消勾选并保存可关闭。自启会选择本机已安装的最高版本。

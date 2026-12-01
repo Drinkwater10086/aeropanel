@@ -189,7 +189,7 @@ static void Refresh(){
     SetWindowTextW(Item(104),c.path.c_str());
     SendMessageW(Item(106),BM_SETCHECK,c.automatic,0);SendMessageW(Item(107),BM_SETCHECK,!c.automatic,0);
     SetDlgItemInt(picker,108,c.width,FALSE);SetDlgItemInt(picker,110,c.height,FALSE);PopulateMonitors(c.monitor);RefreshRates(c.refreshHz);LoadRestoreControls(c);
-    SendMessageW(Item(111),BM_SETCHECK,resolution::Exists(resolution::StartupPath()),0);RefreshRules();EnableInputs();lastStatus.clear();
+    SendMessageW(Item(111),BM_SETCHECK,resolution::StartupEnabled(),0);RefreshRules();EnableInputs();lastStatus.clear();
 }
 static void Create(HWND h){
     auto add=[&](const wchar_t* cls,const wchar_t* text,int id,DWORD style=0){return SettingControl(h,cls,text,id,0,0,1,1,style);};
@@ -201,7 +201,7 @@ static void Create(HWND h){
     add(L"BUTTON",L"自定义分辨率",107,BS_AUTORADIOBUTTON|WS_TABSTOP);
     add(L"EDIT",L"2880",108,WS_BORDER|ES_NUMBER|WS_TABSTOP);add(L"STATIC",L"×",109);
     add(L"EDIT",L"2160",110,WS_BORDER|ES_NUMBER|WS_TABSTOP);
-    add(L"BUTTON",L"登录 Windows 时启动合并程序",111,BS_AUTOCHECKBOX|WS_TABSTOP);
+    add(L"BUTTON",L"开机自启（登录 Windows 后）",111,BS_AUTOCHECKBOX|WS_TABSTOP);
     add(L"BUTTON",L"检查模式",112,BS_OWNERDRAW|WS_TABSTOP);add(L"BUTTON",L"试用 15 秒",113,BS_OWNERDRAW|WS_TABSTOP);
     add(L"BUTTON",L"恢复并暂停",114,BS_OWNERDRAW|WS_TABSTOP);add(L"BUTTON",L"保存设置",115,BS_OWNERDRAW|WS_TABSTOP);
     add(L"STATIC",L"",116);add(L"STATIC",L"",117);
