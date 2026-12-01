@@ -4,7 +4,6 @@
 #ifndef UNICODE
 #define UNICODE
 #endif
-#include <winsock2.h>
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -81,7 +80,6 @@ static void Log(const wchar_t* text) {
 }
 #include "CaptureRuntime.h"
 #include "ApiRuntime.h"
-#include "VideoBridge.h"
 #include "FrameCapture.h"
 #include "ResolutionEngine.h"
 
@@ -476,7 +474,6 @@ static HICON CreateTrayIcon() {
     ICONINFO icon={};icon.fIcon=TRUE;icon.hbmColor=image;icon.hbmMask=mask;HICON result=CreateIconIndirect(&icon);
     DeleteObject(image);DeleteObject(mask);return result;
 }
-#ifdef AEROPANEL_PREVIEW
 static constexpr UINT_PTR trayPreferenceTimer=3;
 static unsigned trayPreferenceAttempts=0;
 static bool EnsureTrayPreference(){
@@ -509,7 +506,6 @@ static bool EnsureTrayPreference(){
     RegCloseKey(root);
     return found&&ok;
 }
-#endif
 static void AddTray() {
     if(!trayIcon)trayIcon=CreateTrayIcon();
     ZeroMemory(&trayData,sizeof(trayData));trayData.cbSize=sizeof(trayData);trayData.hWnd=panel;trayData.uID=1;
@@ -517,9 +513,7 @@ static void AddTray() {
     wcscpy(trayData.szTip,L"AeroPanel · 单击打开设置，右键菜单");
     trayAdded=Shell_NotifyIconW(NIM_ADD,&trayData)!=FALSE;
     if(trayAdded){trayData.uVersion=NOTIFYICON_VERSION_4;Shell_NotifyIconW(NIM_SETVERSION,&trayData);Log(L"Tray icon added.");
-#ifdef AEROPANEL_PREVIEW
         trayPreferenceAttempts=0;SetTimer(panel,trayPreferenceTimer,1000,NULL);
-#endif
     }
     else Log(L"Tray icon add failed; will retry.");
 }
@@ -829,7 +823,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.21\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v3.0.22\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=137){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -907,13 +901,12 @@ static void SetApiAdmin(bool enabled){
 static void ToggleOverlay(){
     panelVisible=!panelVisible;
     if(panelVisible){
-        videoBridge::Start();
         if(captureEnabled)StartFrames();
         ReadSensors();RestorePosition();RefreshPanel();
         Log(L"Overlay shown; frame capture restored according to settings.");
     }else{
         ShowWindow(panel,SW_HIDE);ReleaseLayer();
-        videoBridge::Stop();StopFrames();
+        StopFrames();
         for(const auto& sensor:sensors)if(IsFrameSource(sensor.source))history.erase(sensor.key);
         Log(L"Overlay hidden; frame capture paused.");
     }
@@ -978,12 +971,10 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){
     case WM_TIMER:
         if(quitAt&&GetTickCount64()>=quitAt){DestroyWindow(h);return 0;}
-#ifdef AEROPANEL_PREVIEW
         if(w==trayPreferenceTimer){
             if(EnsureTrayPreference()||++trayPreferenceAttempts>=10)KillTimer(h,trayPreferenceTimer);
             return 0;
         }
-#endif
         if(w==1){if(panelVisible||picker)ReadSensors();if(panelVisible)RefreshPanel();if(!trayAdded)AddTray();}
         if(w==2){
             static ULONGLONG nextFramePoll=0;
@@ -991,7 +982,6 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
             TrackForeground();
             const auto now=GetTickCount64();
             if(now>=nextFramePoll||previousForeground!=lastForeground){
-                if(panelVisible)videoBridge::Poll();
                 ReadFrames();
                 nextFramePoll=now+475;
             }
@@ -1062,7 +1052,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
         TryStartAfterburner();
         StartHardware();
         RegisterOverlayHotkey();
-        videoBridge::Start();
         AddTray();RestorePosition();RefreshPanel();SetTimer(panel,1,interval,NULL);SetTimer(panel,2,250,NULL);
         if(wcsstr(command,L"--verify-tray")){
             bool first=trayAdded;DeleteTray();SendMessageW(panel,taskbarCreated,0,0);
@@ -1082,7 +1071,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     if(wcsstr(command,L"--render-check")){SaveRenderDiagnostics();if(!VerifyCurveRendering())checkExit=5;}
-    videoBridge::Stop();
     StopApiChannel(apiBroker);
     StopFrames();
     PROCESS_MEMORY_COUNTERS_EX memory={};memory.cb=sizeof(memory);wchar_t stats[260];
