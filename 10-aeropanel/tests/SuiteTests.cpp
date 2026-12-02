@@ -60,6 +60,17 @@ static void DisplayTests(){
     ResetFake();rejectChange=true;Check(!Apply(c,false)&&fakeMode.mode.dmPelsWidth==3840&&!Exists(recoveryFile),"switch_failure_rolls_back");
     ResetFake();rejectChange=rejectRestore=true;Check(!Apply(c,false)&&Exists(recoveryFile),"failed_rollback_keeps_recovery");
     rejectChange=rejectRestore=false;Check(Restore()&&!Exists(recoveryFile),"manual_recovery_after_failure");
+    ResetFake();Config multi=c;multi.dualMode=true;
+    multi.fallbackModes=L"3840x2160@240; 1920x1080@480";
+    std::wstring storedModes;
+    Check(Apply(multi,false)&&LoadRecovery(saved,&storedModes)&&storedModes==multi.fallbackModes,
+        "multi_mode_recovery_persists_ordered_candidates");
+    rejectRestore=true;
+    Check(Restore()&&!Exists(recoveryFile)&&fakeMode.mode.dmPelsWidth==1920&&
+        fakeMode.mode.dmDisplayFrequency==480,"multi_mode_restore_tries_next_after_rejection");
+    ResetFake();Check(Apply(multi,false),"multi_mode_setup_for_failed_candidates");
+    rejectRestore=rejectChange=true;
+    Check(!Restore()&&Exists(recoveryFile),"multi_mode_all_failed_keeps_recovery");
     ResetFake();Config enabled=config;config.enabled=false;
     Check(Apply(c,true)&&preview,"preview_switches_temporarily");previewUntil=GetTickCount64()-1;Tick();
     Check(!preview&&fakeMode.mode.dmPelsWidth==3840&&!Exists(recoveryFile),"preview_timeout_restores_automatically");config=enabled;

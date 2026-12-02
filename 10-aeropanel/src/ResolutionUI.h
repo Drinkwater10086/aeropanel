@@ -101,7 +101,7 @@ static void RefreshRates(int retain,bool recovery=false){
         }
     }
     if(haveRates)for(int hz:cache.values)add((std::to_wstring(hz)+L" Hz").c_str(),hz);
-    if(DualMode())add(L"自定义…（双模显示器）",-1);
+    if(DualMode())add(L"自定义…（多模显示器）",-1);
     SelectRefreshRate(std::max(0,retain),recovery);
 }
 static void LoadRestoreControls(const resolution::Config& rule){
@@ -127,6 +127,8 @@ static void LoadRule(){
     if(editedRule<0||(size_t)editedRule>=resolution::foregroundRules.size())return;
     const auto& rule=resolution::foregroundRules[editedRule];
     SendMessageW(Item(137),BM_SETCHECK,rule.dualMode?BST_CHECKED:BST_UNCHECKED,0);
+    SetWindowTextW(Item(139),rule.fallbackModes.c_str());
+    EnableWindow(Item(139),rule.dualMode);
     SetWindowTextW(Item(104),rule.path.c_str());
     SendMessageW(Item(106),BM_SETCHECK,rule.automatic,0);
     SendMessageW(Item(107),BM_SETCHECK,!rule.automatic,0);
@@ -184,7 +186,7 @@ static void EnableInputs(){
 static void Refresh(){
     editedRule=-1;
     const auto& c=resolution::config;
-    SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);
+    SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(139),FALSE);
     SendMessageW(Item(100),BM_SETCHECK,c.enabled,0);
     SetWindowTextW(Item(104),c.path.c_str());
     SendMessageW(Item(106),BM_SETCHECK,c.automatic,0);SendMessageW(Item(107),BM_SETCHECK,!c.automatic,0);
@@ -226,7 +228,11 @@ static void Create(HWND h){
     SendMessageW(restoreHeight,EM_SETCUEBANNER,TRUE,(LPARAM)L"高（留空自动）");
     add(L"COMBOBOX",L"",135,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);
     add(L"EDIT",L"",136,WS_BORDER|ES_NUMBER|WS_TABSTOP);
-    add(L"BUTTON",L"双模显示器（允许自定义刷新率）",137,BS_AUTOCHECKBOX|WS_TABSTOP);
+    add(L"BUTTON",L"多模显示器（允许自定义刷新率）",137,BS_AUTOCHECKBOX|WS_TABSTOP);
+    add(L"STATIC",L"备用恢复模式",138,0);
+    add(L"EDIT",L"",139,WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL);
+    SendMessageW(Item(139),EM_SETLIMITTEXT,511,0);
+    SendMessageW(Item(139),EM_SETCUEBANNER,TRUE,(LPARAM)L"3840x2160@240;1920x1080@480");
     SendMessageW(Item(136),EM_SETLIMITTEXT,4,0);
     add(L"BUTTON",L"新建规则",123,BS_OWNERDRAW|WS_TABSTOP);
     add(L"BUTTON",L"保存新规则",127,BS_OWNERDRAW|WS_TABSTOP);
@@ -236,7 +242,7 @@ static void Create(HWND h){
 }
 static void Show(bool show){
     visible=show;
-    for(int id=100;id<=137;++id)if(Item(id))ShowWindow(Item(id),show?SW_SHOW:SW_HIDE);
+    for(int id=100;id<=139;++id)if(Item(id))ShowWindow(Item(id),show?SW_SHOW:SW_HIDE);
     if(show)for(int combo:{129,135}){
         const auto i=SendMessageW(Item(combo),CB_GETCURSEL,0,0);
         ShowWindow(Item(combo==129?131:136),i>=0&&SendMessageW(Item(combo),CB_GETITEMDATA,i,0)==-1?SW_SHOW:SW_HIDE);
@@ -254,7 +260,8 @@ static void Layout(HWND h,double scale,int width,int height){
     place(108,194,212,110,28);place(109,314,214,22,26);place(110,346,212,110,28);place(129,464,212,154,165);place(131,624,212,65,28);
     place(133,22,86,110,28);place(132,145,86,135,28);place(134,290,86,135,28);place(135,435,86,160,165);place(136,605,86,65,28);
     place(111,22,251,315,28);place(137,350,251,-1,28);
-    place(122,22,291,-1,115);
+    place(138,22,286,118,25);place(139,145,284,-1,26);
+    place(122,22,315,-1,91);
     const int widths[]={55,55,75,125,145};
     int used=0;
     for(int i=0;i<5;++i){const int w=s(widths[i]);used+=w;SendMessageW(Item(122),LVM_SETCOLUMNWIDTH,i+1,w);}
@@ -350,6 +357,16 @@ static bool Read(resolution::Config& c,bool validateProgram){
         }
     }
     c.monitor=SelectedMonitor();c.refreshHz=ReadRefreshRate();c.dualMode=DualMode();
+    c.fallbackModes.clear();
+    if(c.dualMode){
+        wchar_t text[512]={};GetWindowTextW(Item(139),text,512);
+        c.fallbackModes=text;
+        std::vector<resolution::Config> modes;
+        if(!resolution::ParseFallbackModes(c.fallbackModes,modes)){
+            MessageBoxW(picker,L"请按 宽x高@刷新率 填写，多个模式用英文分号分隔。",L"备用恢复模式",MB_ICONWARNING);
+            return false;
+        }
+    }
     if(c.refreshHz<0){MessageBoxW(picker,L"请输入 20～1000 Hz 的自定义刷新率。",L"刷新率",MB_ICONWARNING);return false;}
     wchar_t path[1024];GetDlgItemTextW(picker,104,path,1024);c.path=path;
     if(validateProgram&&(c.platform==3||c.platform==4)){wchar_t normalized[1024]={};DWORD count=GetFullPathNameW(path,1024,normalized,NULL);
@@ -387,13 +404,13 @@ static void ShowEnabledRules(){
 }
 static bool Command(int id){
     if(id==126){ShowEnabledRules();return true;}
-    if(id==137){RefreshRates(ReadRefreshRate());RefreshRates(ReadRefreshRate(true),true);return true;}
+    if(id==137){EnableWindow(Item(139),DualMode());RefreshRates(ReadRefreshRate());RefreshRates(ReadRefreshRate(true),true);return true;}
     if(id==129||id==135){
         auto i=SendMessageW(Item(id),CB_GETCURSEL,0,0);
         const bool custom=i>=0&&SendMessageW(Item(id),CB_GETITEMDATA,i,0)==-1;
         ShowWindow(Item(id==129?131:136),custom?SW_SHOW:SW_HIDE);
         if(custom){
-            MessageBoxW(picker,L"自定义刷新率供双模显示器使用。请先在显示器菜单里切到对应模式，再填写刷新率。建议先点「检查模式」或「试用 15 秒」。不支持的模式会被驱动拒绝。",L"自定义刷新率",MB_OK|MB_ICONWARNING);
+            MessageBoxW(picker,L"自定义刷新率供多模显示器使用。请先在显示器菜单里切到对应模式，再填写刷新率。建议先点「检查模式」或「试用 15 秒」。不支持的模式会被驱动拒绝。",L"自定义刷新率",MB_OK|MB_ICONWARNING);
             SetFocus(Item(id==129?131:136));
         }
         return true;
@@ -402,7 +419,7 @@ static bool Command(int id){
     if(id==132||id==134){RefreshRates(ReadRefreshRate(true),true);return true;}
     if(id==123){
         editedRule=-1;
-        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);
+        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(139),FALSE);
         LVITEMW state={};state.stateMask=LVIS_SELECTED|LVIS_FOCUSED;
         SendMessageW(Item(122),LVM_SETITEMSTATE,(WPARAM)-1,(LPARAM)&state);
         SetWindowTextW(Item(104),L"");SelectMonitor(L"");RefreshRates(0);LoadRestoreControls(resolution::Config{});
@@ -433,7 +450,7 @@ static bool Command(int id){
         }
         if(resolution::SaveForegroundRules(rules)){
             editedRule=-1;
-        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);RefreshRules();
+        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(139),FALSE);RefreshRules();
             if(selection>=0){
                 LVITEMW state={};state.stateMask=state.state=LVIS_SELECTED|LVIS_FOCUSED;
                 SendMessageW(Item(122),LVM_SETITEMSTATE,selection,(LPARAM)&state);
