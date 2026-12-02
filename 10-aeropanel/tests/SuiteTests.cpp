@@ -324,6 +324,17 @@ static void UiTests(){
     SelectSettingsSection(1);Check((GetWindowLongW(GetDlgItem(picker,100),GWL_STYLE)&WS_VISIBLE)&&!(GetWindowLongW(GetDlgItem(picker,10),GWL_STYLE)&WS_VISIBLE),"resolution_tab_hides_monitor_controls");
     Check(resolution::SaveForegroundRules({}),"rule_table_test_starts_empty");
     resolutionui::RefreshRules();
+    SendMessageW(GetDlgItem(picker,137),BM_SETCHECK,BST_CHECKED,0);
+    SendMessageW(picker,WM_COMMAND,137,0);SendMessageW(picker,WM_COMMAND,138,0);
+    Check(resolutionui::editingModes&&!(GetWindowLongW(GetDlgItem(picker,122),GWL_STYLE)&WS_VISIBLE),
+        "recovery_editor_separate_from_game_rule_table");
+    SetDlgItemInt(picker,142,3840,FALSE);SetDlgItemInt(picker,143,2160,FALSE);SetDlgItemInt(picker,144,240,FALSE);
+    SendMessageW(picker,WM_COMMAND,147,0);
+    SetDlgItemInt(picker,142,1920,FALSE);SetDlgItemInt(picker,143,1080,FALSE);SetDlgItemInt(picker,144,480,FALSE);
+    SendMessageW(picker,WM_COMMAND,147,0);SendMessageW(picker,WM_COMMAND,149,0);SendMessageW(picker,WM_COMMAND,151,0);
+    wchar_t modeText[128]={};GetDlgItemTextW(picker,139,modeText,128);
+    Check(!resolutionui::editingModes&&std::wstring(modeText)==L"1920x1080@480;3840x2160@240",
+        "recovery_editor_applies_ordered_rows");
     SendMessageW(picker,WM_COMMAND,123,0);
     const std::wstring target=std::wstring(folder)+L"\\ApiProbe.exe";
     SetDlgItemTextW(picker,104,target.c_str());

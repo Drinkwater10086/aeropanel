@@ -1,7 +1,9 @@
 #pragma once
 namespace resolutionui {
 static std::wstring lastStatus;
-static bool visible=false;
+static bool visible=false,editingModes=false;
+static std::vector<resolution::Config> modeDraft;
+static int editedMode=-1;
 static HWND Item(int id){return GetDlgItem(picker,id);}
 static int editedRule=-1, tableAutoWidth=0, tableAutoHeight=0;
 static bool updatingTable=false;
@@ -11,7 +13,7 @@ static RateCache rateCaches[2];
 static void ReleaseRuleUI(){
     std::vector<resolution::MonitorChoice>().swap(displayChoices);
     for(auto& cache:rateCaches)cache=RateCache{};
-    editedRule=-1;
+    editedRule=-1;editingModes=false;modeDraft.clear();editedMode=-1;
 }
 static std::wstring SelectedMonitor(){
     const auto i=SendMessageW(Item(130),CB_GETCURSEL,0,0);
@@ -128,7 +130,7 @@ static void LoadRule(){
     const auto& rule=resolution::foregroundRules[editedRule];
     SendMessageW(Item(137),BM_SETCHECK,rule.dualMode?BST_CHECKED:BST_UNCHECKED,0);
     SetWindowTextW(Item(139),rule.fallbackModes.c_str());
-    EnableWindow(Item(139),rule.dualMode);
+    EnableWindow(Item(138),rule.dualMode);
     SetWindowTextW(Item(104),rule.path.c_str());
     SendMessageW(Item(106),BM_SETCHECK,rule.automatic,0);
     SendMessageW(Item(107),BM_SETCHECK,!rule.automatic,0);
@@ -186,7 +188,7 @@ static void EnableInputs(){
 static void Refresh(){
     editedRule=-1;
     const auto& c=resolution::config;
-    SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(139),FALSE);
+    SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(138),FALSE);
     SendMessageW(Item(100),BM_SETCHECK,c.enabled,0);
     SetWindowTextW(Item(104),c.path.c_str());
     SendMessageW(Item(106),BM_SETCHECK,c.automatic,0);SendMessageW(Item(107),BM_SETCHECK,!c.automatic,0);
@@ -229,10 +231,25 @@ static void Create(HWND h){
     add(L"COMBOBOX",L"",135,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);
     add(L"EDIT",L"",136,WS_BORDER|ES_NUMBER|WS_TABSTOP);
     add(L"BUTTON",L"多模显示器（允许自定义刷新率）",137,BS_AUTOCHECKBOX|WS_TABSTOP);
-    add(L"STATIC",L"备用恢复模式",138,0);
+    add(L"BUTTON",L"编辑备用恢复规则…",138,BS_OWNERDRAW|WS_TABSTOP);
     add(L"EDIT",L"",139,WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL);
     SendMessageW(Item(139),EM_SETLIMITTEXT,511,0);
-    SendMessageW(Item(139),EM_SETCUEBANNER,TRUE,(LPARAM)L"3840x2160@240;1920x1080@480");
+    add(L"STATIC",L"多模 · 备用恢复规则（按表格顺序尝试）",140);
+    HWND modes=add(WC_LISTVIEWW,L"",141,WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS|WS_TABSTOP);
+    ListView_SetExtendedListViewStyle(modes,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
+    const wchar_t* headings[]={L"宽",L"高",L"刷新率 (Hz)"};
+    for(int col=0;col<3;++col){
+        LVCOLUMNW column={};column.mask=LVCF_TEXT|LVCF_WIDTH;column.cx=145;column.pszText=const_cast<wchar_t*>(headings[col]);
+        SendMessageW(modes,LVM_INSERTCOLUMNW,col,(LPARAM)&column);
+    }
+    const wchar_t* labels[]={L"宽",L"高",L"刷新率 (Hz)"};
+    for(int i=0;i<3;++i){
+        add(L"STATIC",labels[i],154+i);
+        HWND field=add(L"EDIT",L"",142+i,WS_BORDER|WS_TABSTOP|ES_NUMBER);
+        SendMessageW(field,EM_SETLIMITTEXT,5,0);
+    }
+    const wchar_t* buttons[]={L"新建",L"编辑所选",L"保存此行",L"删除所选",L"上移",L"下移",L"应用并返回",L"取消"};
+    for(int i=0;i<8;++i)add(L"BUTTON",buttons[i],145+i,BS_OWNERDRAW|WS_TABSTOP);
     SendMessageW(Item(136),EM_SETLIMITTEXT,4,0);
     add(L"BUTTON",L"新建规则",123,BS_OWNERDRAW|WS_TABSTOP);
     add(L"BUTTON",L"保存新规则",127,BS_OWNERDRAW|WS_TABSTOP);
@@ -242,8 +259,11 @@ static void Create(HWND h){
 }
 static void Show(bool show){
     visible=show;
-    for(int id=100;id<=139;++id)if(Item(id))ShowWindow(Item(id),show?SW_SHOW:SW_HIDE);
-    if(show)for(int combo:{129,135}){
+    for(int id=100;id<=156;++id)if(Item(id)){
+        const bool page=id<140?id!=139&&!editingModes:editingModes;
+        ShowWindow(Item(id),show&&page?SW_SHOW:SW_HIDE);
+    }
+    if(show&&!editingModes)for(int combo:{129,135}){
         const auto i=SendMessageW(Item(combo),CB_GETCURSEL,0,0);
         ShowWindow(Item(combo==129?131:136),i>=0&&SendMessageW(Item(combo),CB_GETITEMDATA,i,0)==-1?SW_SHOW:SW_HIDE);
     }
@@ -260,7 +280,14 @@ static void Layout(HWND h,double scale,int width,int height){
     place(108,194,212,110,28);place(109,314,214,22,26);place(110,346,212,110,28);place(129,464,212,154,165);place(131,624,212,65,28);
     place(133,22,86,110,28);place(132,145,86,135,28);place(134,290,86,135,28);place(135,435,86,160,165);place(136,605,86,65,28);
     place(111,22,251,315,28);place(137,350,251,-1,28);
-    place(138,22,286,118,25);place(139,145,284,-1,26);
+    place(138,22,284,190,26);
+    place(140,22,12,-1,30);place(141,22,52,-1,260);
+    for(int i=0;i<3;++i){
+        ListView_SetColumnWidth(Item(141),i,s(145));
+        place(154+i,22+i*148,321,135,22);place(142+i,22+i*148,347,135,28);
+    }
+    for(int i=0;i<6;++i)place(145+i,22+i*107,390,98,28);
+    place(151,22,438,135,30);place(152,167,438,100,30);
     place(122,22,315,-1,91);
     const int widths[]={55,55,75,125,145};
     int used=0;
@@ -402,9 +429,69 @@ static void ShowEnabledRules(){
     }
     MessageBoxW(picker,message.c_str(),L"已启用规则",MB_OK|MB_ICONINFORMATION);
 }
+static void RenderModeDraft(int select=-1){
+    HWND table=Item(141);ListView_DeleteAllItems(table);
+    for(size_t i=0;i<modeDraft.size();++i){
+        const auto& mode=modeDraft[i];
+        std::wstring cells[]={std::to_wstring(mode.restoreWidth),std::to_wstring(mode.restoreHeight),std::to_wstring(mode.restoreHz)};
+        LVITEMW item={};item.mask=LVIF_TEXT;item.iItem=(int)i;item.pszText=cells[0].data();
+        SendMessageW(table,LVM_INSERTITEMW,0,(LPARAM)&item);
+        for(int col=1;col<3;++col){item.iSubItem=col;item.pszText=cells[col].data();SendMessageW(table,LVM_SETITEMTEXTW,i,(LPARAM)&item);}
+    }
+    if(select>=0)ListView_SetItemState(table,select,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+}
+static void ClearModeFields(){
+    editedMode=-1;
+    for(int id=142;id<=144;++id)SetWindowTextW(Item(id),L"");
+}
+static bool ModeCommand(int id){
+    if(id==138){
+        if(!DualMode())return true;
+        wchar_t text[512]={};GetWindowTextW(Item(139),text,512);
+        modeDraft.clear();
+        resolution::ParseFallbackModes(text,modeDraft);
+        ClearModeFields();RenderModeDraft();
+        editingModes=true;Show(true);SetFocus(Item(141));return true;
+    }
+    if(!editingModes||id<145||id>152)return false;
+    const int selected=ListView_GetNextItem(Item(141),-1,LVNI_SELECTED);
+    if(id==145){ClearModeFields();SetFocus(Item(142));}
+    if(id==146&&selected>=0){
+        editedMode=selected;const auto& m=modeDraft[selected];
+        SetDlgItemInt(picker,142,m.restoreWidth,FALSE);SetDlgItemInt(picker,143,m.restoreHeight,FALSE);
+        SetDlgItemInt(picker,144,m.restoreHz,FALSE);SetFocus(Item(142));
+    }
+    if(id==147){
+        BOOL w=FALSE,h=FALSE,r=FALSE;
+        const UINT width=GetDlgItemInt(picker,142,&w,FALSE),height=GetDlgItemInt(picker,143,&h,FALSE),hz=GetDlgItemInt(picker,144,&r,FALSE);
+        resolution::Config mode;
+        if(!w||!h||!r||!resolution::ParseRestoreMode(std::to_wstring(width)+L"x"+std::to_wstring(height)+L"@"+std::to_wstring(hz),mode)){
+            MessageBoxW(picker,L"请输入有效的宽、高和刷新率。",L"备用恢复规则",MB_ICONWARNING);return true;
+        }
+        const int row=editedMode>=0?editedMode:(int)modeDraft.size();
+        if(editedMode>=0)modeDraft[row]=mode;else modeDraft.push_back(mode);
+        ClearModeFields();RenderModeDraft(row);
+    }
+    if(id==148&&selected>=0){modeDraft.erase(modeDraft.begin()+selected);ClearModeFields();RenderModeDraft();}
+    if((id==149||id==150)&&selected>=0){
+        const int next=selected+(id==149?-1:1);
+        if(next>=0&&next<(int)modeDraft.size()){std::swap(modeDraft[selected],modeDraft[next]);ClearModeFields();RenderModeDraft(next);}
+    }
+    if(id==151||id==152){
+        if(id==151){
+            std::wstring text;
+            for(const auto& mode:modeDraft){if(!text.empty())text+=L";";text+=resolution::RestoreModeText(mode);}
+            if(text.size()>511){MessageBoxW(picker,L"备用恢复规则太多，请删除部分规则。",L"备用恢复规则",MB_ICONWARNING);return true;}
+            SetWindowTextW(Item(139),text.c_str());
+        }
+        editingModes=false;modeDraft.clear();Show(true);SetFocus(Item(138));
+    }
+    return true;
+}
 static bool Command(int id){
+    if(ModeCommand(id))return true;
     if(id==126){ShowEnabledRules();return true;}
-    if(id==137){EnableWindow(Item(139),DualMode());RefreshRates(ReadRefreshRate());RefreshRates(ReadRefreshRate(true),true);return true;}
+    if(id==137){EnableWindow(Item(138),DualMode());RefreshRates(ReadRefreshRate());RefreshRates(ReadRefreshRate(true),true);return true;}
     if(id==129||id==135){
         auto i=SendMessageW(Item(id),CB_GETCURSEL,0,0);
         const bool custom=i>=0&&SendMessageW(Item(id),CB_GETITEMDATA,i,0)==-1;
@@ -419,7 +506,7 @@ static bool Command(int id){
     if(id==132||id==134){RefreshRates(ReadRefreshRate(true),true);return true;}
     if(id==123){
         editedRule=-1;
-        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(139),FALSE);
+        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(138),FALSE);
         LVITEMW state={};state.stateMask=LVIS_SELECTED|LVIS_FOCUSED;
         SendMessageW(Item(122),LVM_SETITEMSTATE,(WPARAM)-1,(LPARAM)&state);
         SetWindowTextW(Item(104),L"");SelectMonitor(L"");RefreshRates(0);LoadRestoreControls(resolution::Config{});
@@ -450,7 +537,7 @@ static bool Command(int id){
         }
         if(resolution::SaveForegroundRules(rules)){
             editedRule=-1;
-        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(139),FALSE);RefreshRules();
+        SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);SetWindowTextW(Item(139),L"");EnableWindow(Item(138),FALSE);RefreshRules();
             if(selection>=0){
                 LVITEMW state={};state.stateMask=state.state=LVIS_SELECTED|LVIS_FOCUSED;
                 SendMessageW(Item(122),LVM_SETITEMSTATE,selection,(LPARAM)&state);
