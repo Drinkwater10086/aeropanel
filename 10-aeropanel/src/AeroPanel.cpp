@@ -99,6 +99,7 @@ static bool SensorSelected(const std::wstring& key,bool fallback){
 }
 static void PublishSensors(std::vector<Sensor>& next){
     const wchar_t* names[]={L"Framerate",L"Frametime",L"Minimum FPS",L"Average FPS",L"Maximum FPS",L"1% low FPS",L"0.1% low FPS"};
+    double frameInterval=NAN;
     for(DWORD id=0x50;id<=0x56;++id){
         bool found=false;for(const auto& sensor:next)if(sensor.source==id){found=true;break;}
         if(found)continue;
@@ -106,7 +107,15 @@ static void PublishSensors(std::vector<Sensor>& next){
         sensor.name=names[id-0x50];sensor.units=id==0x51?L"ms":L"FPS";
         sensor.key=L"IndependentFrame_"+std::to_wstring(id);
         sensor.selected=SensorSelected(sensor.key,id==0x50||id==0x51||id==0x55);
-        sensor.value=sensor.selected?(float)FrameValue(id):NAN;sensor.valid=isfinite(sensor.value);next.push_back(std::move(sensor));
+        sensor.value=NAN;
+        if(sensor.selected){
+            if(id==0x50||id==0x51){
+                if(isnan(frameInterval))frameInterval=FrameValue(0x51);
+                const double value=id==0x50&&isfinite(frameInterval)?1000.0/frameInterval:frameInterval;
+                sensor.value=(float)value;
+            }else sensor.value=(float)FrameValue(id);
+        }
+        sensor.valid=isfinite(sensor.value);next.push_back(std::move(sensor));
     }
     sensors.swap(next);
     next.clear();

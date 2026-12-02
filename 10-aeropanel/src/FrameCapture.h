@@ -195,7 +195,10 @@ static void ParseFrameLine(std::string_view line){
     FrameKey key={pid,fields[3]};
     if(streams.size()>=128&&streams.find(key)==streams.end())return;
     auto& stream=streams[key];
-    if(runtimeColumn>=0)stream.runtime=fields[4]=="DXGI"?L"DXGI":fields[4]=="D3D9"?L"D3D9":L"";
+    if(runtimeColumn>=0){
+        const wchar_t* runtime=fields[4]=="DXGI"?L"DXGI":fields[4]=="D3D9"?L"D3D9":L"";
+        if(stream.runtime!=runtime)stream.runtime=runtime;
+    }
     if(stream.name.empty()){stream.name=Wide(fields[2].c_str(),fields[2].size());
         if(stream.name.empty()||stream.name==L"<unknown>")stream.name=ProcessName(pid);
         size_t slash=stream.name.find_last_of(L"\\/");if(slash!=std::wstring::npos)stream.name.erase(0,slash+1);
