@@ -79,17 +79,12 @@ static void TrackForeground(){
     lastForeground=pid;foregroundName=ProcessName(pid);
 }
 static bool IsFrameSource(DWORD id){return id>=0x50&&id<=0x56;}
-static bool DesktopIdle(){
-    if(!captureEnabled||fixedFpsTarget||configuredTarget)return false;
-    const wchar_t* desktopNames[]={L"explorer.exe",L"ShellExperienceHost.exe",L"StartMenuExperienceHost.exe",L"SearchHost.exe"};
-    for(auto name:desktopNames)if(!_wcsicmp(foregroundName.c_str(),name))return true;
-    if(!fpsProcess||pidColumn<0)return false;
-    ULONGLONG now=GetTickCount64();
-    for(const auto& entry:streams)if(EligibleAutomatic(entry.second)&&now-entry.second.last<=2500)return false;
-    return true;
+static bool DesktopForeground(){
+    const wchar_t* names[]={L"explorer.exe",L"ShellExperienceHost.exe",L"StartMenuExperienceHost.exe",L"SearchHost.exe"};
+    for(auto name:names)if(!_wcsicmp(foregroundName.c_str(),name))return true;
+    return false;
 }
 static std::wstring FrameApiLabel(){
-    if(DesktopIdle())return L"GDI";
     auto found=streams.find(activeStream);
     if(found==streams.end()||GetTickCount64()-found->second.last>2500)return L"FPS";
     auto detected=DetectedApi(activeStream.first);if(!detected.empty())return detected;
@@ -100,8 +95,6 @@ static std::wstring FrameApiLabel(){
     return L"FPS";
 }
 static double FrameValue(DWORD id){
-    // Desktop values describe this OSD's fixed 1 Hz refresh, not game rendering latency.
-    if(DesktopIdle())return id==0x51?1000.0:IsFrameSource(id)?1.0:HUGE_VAL;
     if(!fpsProcess||frameTimes.empty()||GetTickCount64()-lastFrameTick>2500)return HUGE_VAL;
     if(id==0x50||id==0x51){ULONGLONG now=GetTickCount64();double recent=0;unsigned count=0;auto found=streams.find(activeStream);
         if(found!=streams.end())for(const auto& f:found->second.recent)if(now-f.tick<=1200){recent+=f.ms;++count;}
@@ -119,12 +112,18 @@ static double FrameValue(DWORD id){
 static void SelectFrameStream(){
     ULONGLONG now=GetTickCount64();FrameKey best={0,""};int bestPriority=-1;size_t bestCount=0;
     DWORD pinned=fixedFpsTarget?fpsTarget:configuredTarget;
+    const bool desktop=!pinned&&DesktopForeground();
     for(const auto& entry:streams){const auto& key=entry.first;const auto& value=entry.second;
         if(now-value.last>2500||value.recent.empty())continue;
         const bool raw=key.second.rfind("raw-present-",0)==0;
         if(raw&&key.first!=(pinned?pinned:lastForeground))continue;
         int priority=0;
         if(pinned){if(key.first!=pinned)continue;priority=10;}
+        else if(desktop){
+            if(key.first==lastForeground&&EligibleAutomatic(value))priority=5;
+            else if(!_wcsicmp(value.name.c_str(),L"dwm.exe"))priority=4;
+            else continue;
+        }
         else {if(!EligibleAutomatic(value))continue;
             if(key.first==lastForeground)priority=5;
             else if(!foregroundName.empty()&&!_wcsicmp(foregroundName.c_str(),value.name.c_str()))priority=4;
@@ -136,6 +135,7 @@ static void SelectFrameStream(){
         }
     }
     if(!best.first){
+        if(desktop||pinned){activeStream={};if(!fixedFpsTarget)fpsTarget=0;fpsTargetName.clear();frameTimes.clear();totalMs=0;totalFrames=0;lastFrameTick=0;}
         fpsStatus=pinned?L"FPS：等待指定进程的帧事件":L"FPS：等待游戏或其他 3D 程序的帧事件";return;
     }
     const auto& stream=streams[best];
