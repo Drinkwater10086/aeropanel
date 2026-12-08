@@ -1,5 +1,5 @@
-# AeroPanel v3.0.24-preview.1
+# AeroPanel v3.0.24-preview.2
 
-- 移除桌面固定 1 FPS / 1000 ms 和浮窗的 1 Hz 刷新限制。
-- 桌面优先显示前台桌面进程的实测帧率，其次使用 DWM 的帧数据。无有效数据时显示 N/A。
-- 121 项 Windows 回归测试通过。实际桌面读数尚未复测。
+- 未保存 APIAdmin 设置的安装默认启用增强 API 识别，保留用户已保存的开关。
+- 修正 PresentMon 停止 ETW 会话时的输出缓冲区，避免将 ERROR_MORE_DATA 误记为会话停止失败。
+- Windows 回归测试通过。独立解压版的实际游戏帧率仍待复测。

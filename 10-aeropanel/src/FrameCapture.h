@@ -246,11 +246,16 @@ static std::wstring SessionName(){return L"AeroPanel-"+std::to_wstring(GetCurren
 static void StopFrames(){
     StopApi();
     if(presentSessionPending){
-        EVENT_TRACE_PROPERTIES properties={};
-        properties.Wnode.BufferSize=sizeof(properties);
+        struct TraceStopBuffer {
+            EVENT_TRACE_PROPERTIES properties;
+            wchar_t loggerName[1024], logFileName[1024];
+        } buffer={};
+        buffer.properties.Wnode.BufferSize=sizeof(buffer);
+        buffer.properties.LoggerNameOffset=offsetof(TraceStopBuffer,loggerName);
+        buffer.properties.LogFileNameOffset=offsetof(TraceStopBuffer,logFileName);
         const auto session=SessionName();
-        const ULONG result=ControlTraceW(0,session.c_str(),&properties,EVENT_TRACE_CONTROL_STOP);
-        presentSessionPending=result!=ERROR_SUCCESS&&result!=ERROR_WMI_INSTANCE_NOT_FOUND;
+        const ULONG result=ControlTraceW(0,session.c_str(),&buffer.properties,EVENT_TRACE_CONTROL_STOP);
+        presentSessionPending=result!=ERROR_SUCCESS&&result!=ERROR_MORE_DATA&&result!=ERROR_WMI_INSTANCE_NOT_FOUND;
         if(presentSessionPending)Log((L"PresentMon ETW session stop failed: "+session+
             L" Windows error "+std::to_wstring(result)).c_str());
     }

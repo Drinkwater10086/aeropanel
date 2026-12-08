@@ -250,7 +250,7 @@ static void LoadSettings() {
     clickThrough=Setting(L"ClickThrough",1)!=0;
     fontSize=Clamp(Setting(L"FontSize",26),12,36);
     captureEnabled=GetPrivateProfileIntW(L"Capture",L"Enabled",1,iniPath)!=0;
-    apiAdmin=GetPrivateProfileIntW(L"Capture",L"APIAdmin",0,iniPath)!=0;
+    apiAdmin=GetPrivateProfileIntW(L"Capture",L"APIAdmin",1,iniPath)!=0;
     cpuVoltageEnabled=GetPrivateProfileIntW(L"Capture",L"BoardVoltage",GetPrivateProfileIntW(L"Capture",L"AMDVoltage",0,iniPath),iniPath)!=0;
     configuredTarget=GetPrivateProfileIntW(L"Capture",L"TargetPID",0,iniPath);
 }
