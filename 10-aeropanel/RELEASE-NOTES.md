@@ -1,5 +1,13 @@
-# AeroPanel v3.0.24-preview.2
+# AeroPanel v4.0.0-preview.1
 
-- 未保存 APIAdmin 设置的安装默认启用增强 API 识别，保留用户已保存的开关。
-- 修正 PresentMon 停止 ETW 会话时的输出缓冲区，避免将 ERROR_MORE_DATA 误记为会话停止失败。
-- Windows 回归测试通过。独立解压版的实际游戏帧率仍待复测。
+[下载 Windows x64 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.0.0-preview.1/AeroPanel-v4.0.0-preview.1-Setup.exe)
+
+- 新增中文安装向导，可选择开机自启、桌面快捷方式和分辨率插件。后续升级共用同一安装目录。
+- 帧率与硬件监控保留在主程序，分辨率和刷新率切换独立为 AeroResolutionSwitcher。插件支持单独安装、更新和离线卸载。
+- 提供稳定版与预览版选择。主程序 4.x 当前仅有预览版。分辨率插件默认使用稳定渠道。
+- 设置窗口改为纯深色，保留银狼图标，移除背景图片。
+- 下载优先使用 GitProxy，包文件校验 SHA-256，备用索引校验 RSA 签名。
+
+**3.x 用户请手动运行安装程序**，先退出游戏并恢复桌面分辨率，备份配置和规则，核对原安装路径。安装程序需要管理员权限。安装包未使用 Authenticode 签名，可用随附的 SHA256SUMS 文件核对下载。
+
+本版通过 127 项回归检查，使用隔离安装目录验证首次安装、覆盖安装、渠道互换、规则保留和卸载。真实游戏与不同硬件平台的兼容性仍需持续验证。

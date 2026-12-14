@@ -1,15 +1,16 @@
 param([switch]$CheckOnly,[switch]$Enable,[switch]$Disable,[switch]$Status)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
-$parent=Split-Path $root
-if((Split-Path $parent -Leaf) -eq 'versions' -and (Split-Path $root -Leaf) -match '^v\d+\.\d+\.\d+(-preview\.\d+)?$'){
- $root=Split-Path $parent
-}
 if($Enable -or $Disable -or $Status){
  try {
   $task='AeroPanel Startup'
   $existing=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
   if($Status){if($existing -and $existing.State -ne 'Disabled'){exit 0}; exit 1}
+  $link=Join-Path ([Environment]::GetFolderPath('Startup')) 'AeroPanel.lnk'
+  if(Test-Path -LiteralPath $link){
+   $target=(New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+   if([IO.Path]::GetFileName($target) -eq 'AeroPanel.exe'){Remove-Item -LiteralPath $link}
+  }
   if($Disable){
    if($existing){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
    exit 0
@@ -29,20 +30,6 @@ if($Enable -or $Disable -or $Status){
 }
 
 $active=Get-Item -LiteralPath (Join-Path $root 'AeroPanel.exe')
-$current=[version]$active.VersionInfo.FileVersion
-$versions=Join-Path $root 'versions'
-if(Test-Path -LiteralPath $versions -PathType Container){
- foreach($folder in Get-ChildItem -LiteralPath $versions -Directory){
-  if($folder.Name -notmatch '^v(\d+\.\d+\.\d+)$'){continue}
-  $version=[version]$Matches[1]
-  if($version -le $current){continue}
-  $exe=Get-Item -LiteralPath (Join-Path $folder.FullName 'AeroPanel.exe') -ErrorAction SilentlyContinue
-  if($exe -and $exe.VersionInfo.FileVersion -eq $version.ToString()){
-   $active=$exe
-   $current=$version
-  }
- }
-}
 if($CheckOnly){$active.FullName;return}
 if(!(Get-Process AeroPanel -ErrorAction SilentlyContinue)){
  Start-Process -FilePath $active.FullName -WorkingDirectory $active.DirectoryName -WindowStyle Hidden

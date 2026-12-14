@@ -1,6 +1,8 @@
+#define AERO_EMBED_TEST_ENGINE
 #define wWinMain SuiteEntryNotUsed
 #include "../src/AeroPanel.cpp"
 #undef wWinMain
+#include "../src/SwitcherApi.h"
 #include <assert.h>
 static unsigned passed=0,failed=0;
 static FILE* results;
@@ -300,7 +302,7 @@ static bool SaveSettingsPreview(HWND window){
 static void UiTests(){
     fontHandle=CreateFontW(-16,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,0,0,L"Microsoft YaHei UI");settingsBrush=CreateSolidBrush(RGB(35,39,45));
     WNDCLASSW wc={};wc.hInstance=appInstance;wc.lpfnWndProc=PickerProc;wc.lpszClassName=L"SuiteTestsPicker";RegisterClassW(&wc);
-    ReadSensors();SetLocal(L"SilverWolfBackground",1);
+    ReadSensors();
     HICON icon=CreateTrayIcon();ICONINFO iconInfo={};
     Check(icon&&GetIconInfo(icon,&iconInfo),"silver_wolf_tray_icon_resource_loads");
     if(iconInfo.hbmColor)DeleteObject(iconInfo.hbmColor);if(iconInfo.hbmMask)DeleteObject(iconInfo.hbmMask);if(icon)DestroyIcon(icon);
@@ -316,13 +318,9 @@ static void UiTests(){
         Check(dependency&&update&&clear.right<=first.left&&first.right<=second.left&&second.right<=save.left,
             width==720?"check_buttons_fit_minimum_width":"check_buttons_fit_resized_window");
     }
-    Check(settingsArtworkDC&&settingsArtworkWidth==640&&settingsArtworkHeight==480,"preblurred_background_loaded_at_fixed_size");
-    BITMAP artwork={};GetObjectW(settingsArtworkBitmap,sizeof(artwork),&artwork);
-    fprintf(results,"INFO background_bitmap_bytes=%ld runtime_blur_passes=0\n",artwork.bmWidthBytes*artwork.bmHeight);
-    SendMessageW(GetDlgItem(picker,83),BM_SETCHECK,BST_UNCHECKED,0);SendMessageW(picker,WM_COMMAND,83,0);
-    Check(!settingsArtworkDC&&!settingsArtworkBitmap&&Setting(L"SilverWolfBackground",1)==0,"background_toggle_off_releases_bitmap_and_saves_setting");
-    SendMessageW(GetDlgItem(picker,83),BM_SETCHECK,BST_CHECKED,0);SendMessageW(picker,WM_COMMAND,83,0);
-    Check(settingsArtworkDC&&Setting(L"SilverWolfBackground",0)==1,"background_toggle_on_reloads_bitmap");
+    Check(!FindResourceW(appInstance,MAKEINTRESOURCEW(201),RT_BITMAP),"no_settings_bitmap_resource");
+    Check(!GetDlgItem(picker,83),"no_settings_wallpaper_checkbox");
+    Check(settingsIconSmall&&settingsIconLarge,"settings_icons_preserved");
     SelectSettingsSection(1);Check((GetWindowLongW(GetDlgItem(picker,100),GWL_STYLE)&WS_VISIBLE)&&!(GetWindowLongW(GetDlgItem(picker,10),GWL_STYLE)&WS_VISIBLE),"resolution_tab_hides_monitor_controls");
     Check(resolution::SaveForegroundRules({}),"rule_table_test_starts_empty");
     resolutionui::RefreshRules();
@@ -361,6 +359,33 @@ static void UiTests(){
     SendMessageW(picker,WM_COMMAND,124,0);
     Check(resolution::foregroundRules.empty()&&SendMessageW(table,LVM_GETITEMCOUNT,0,0)==0,
         "rule_table_delete_selected_row");
+    SendMessageW(picker,WM_COMMAND,84,0);
+    Check(settingsSection==2&&(GetWindowLongW(GetDlgItem(picker,63),GWL_STYLE)&WS_VISIBLE)&&
+        !(GetWindowLongW(GetDlgItem(picker,122),GWL_STYLE)&WS_VISIBLE),"plugin_management_page");
+    Check(SendDlgItemMessageW(picker,62,CB_GETCOUNT,0,0)==2,"plugin_channel_choices");
+    wchar_t testDll[MAX_PATH]={};
+    DWORD length=GetEnvironmentVariableW(L"AEROPANEL_TEST_DLL",testDll,MAX_PATH);
+    const auto dll=length&&length<MAX_PATH?std::wstring(testDll):std::wstring(folder)+L"\\Plugins\\AeroResolutionSwitcher.dll";
+    HMODULE mod=LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    auto get=mod?(GetSwitcherApi)GetProcAddress(mod,"AeroResolutionSwitcher"):nullptr;
+    Check(get&&get(1)&&!get(2),"native_plugin_abi");
+    if(get&&get(1)){
+        const auto api=get(1);
+        const auto isolated=std::wstring(folder)+L"\\plugin-test.ini";
+        api->init(folder,isolated.c_str(),logPath);
+        HWND page=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,750,700,NULL,NULL,appInstance,NULL);
+        api->create(page,fontHandle);api->layout(page,1,750,700);api->show(true);
+        Check(GetDlgItem(page,122)!=nullptr,"native_plugin_rule_table");
+        api->command(123);CheckDlgButton(page,137,BST_CHECKED);api->command(137);
+        SetDlgItemTextW(page,104,target.c_str());
+        SetDlgItemInt(page,108,1280,FALSE);SetDlgItemInt(page,110,960,FALSE);
+        api->command(127);
+        Check(SendDlgItemMessageW(page,122,LVM_GETITEMCOUNT,0,0)==1,"native_plugin_create_rule");
+        api->command(124);
+        Check(SendDlgItemMessageW(page,122,LVM_GETITEMCOUNT,0,0)==0,"native_plugin_delete_rule");
+        api->show(false);api->release();DestroyWindow(page);api->shutdown();
+    }
+    if(mod)FreeLibrary(mod);
     int small=settingsFontPixels;SetWindowPos(picker,NULL,0,0,1920,1080,SWP_NOZORDER|SWP_NOACTIVATE);
     Check(settingsFontPixels>small,"settings_fonts_scale_up_with_window");
     SelectSettingsSection(0);Check((GetWindowLongW(sensorList,GWL_STYLE)&WS_VISIBLE)&&!(GetWindowLongW(GetDlgItem(picker,100),GWL_STYLE)&WS_VISIBLE),"monitor_tab_restores_its_controls");
@@ -368,7 +393,7 @@ static void UiTests(){
     Check(SaveSettingsPreview(picker),"settings_window_renders_with_background_and_controls");
     bool fullscreenBefore=settingsFullscreen;ToggleSettingsFullscreen();Check(settingsFullscreen!=fullscreenBefore,"fullscreen_enter");ToggleSettingsFullscreen();Check(!settingsFullscreen,"fullscreen_exit_restores_window");
     DestroyWindow(picker);Check(!settingsFont&&!settingsPreviewFont,"closing_settings_releases_fonts");
-    Check(!settingsArtworkDC&&!settingsArtworkBitmap&&!settingsIconSmall&&!settingsIconLarge,"closing_settings_releases_artwork_and_icons");
+    Check(!settingsIconSmall&&!settingsIconLarge,"closing_settings_releases_icons");
     DWORD handles=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
     for(int i=0;i<10;++i){HWND h=CreateWindowExW(0,wc.lpszClassName,L"Theme resource test",WS_OVERLAPPEDWINDOW,0,0,750,700,NULL,NULL,appInstance,NULL);if(h)DestroyWindow(h);}
     Check(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=handles+2,"repeated_settings_open_close_does_not_accumulate_gdi_objects");

@@ -81,7 +81,14 @@ static void Log(const wchar_t* text) {
 #include "CaptureRuntime.h"
 #include "ApiRuntime.h"
 #include "FrameCapture.h"
+#ifdef AERO_EMBED_TEST_ENGINE
 #include "ResolutionEngine.h"
+static constexpr bool switcher=true;
+static bool SwitcherInstalled(){return true;}
+#else
+#include "Startup.h"
+#include "SwitcherHost.h"
+#endif
 
 static std::wstring SensorKey(DWORD source,DWORD gpu,const char* name) {
     DWORD hash=2166136261u;
@@ -530,7 +537,9 @@ static HWND SettingControl(HWND h,const wchar_t* cls,const wchar_t* text,int id,
     HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,x,y,width,height,h,(HMENU)(INT_PTR)id,appInstance,NULL);
     SendMessageW(c,WM_SETFONT,(WPARAM)fontHandle,TRUE);return c;
 }
+#ifdef AERO_EMBED_TEST_ENGINE
 #include "ResolutionUI.h"
+#endif
 
 static constexpr int overlayHotkeyId=101;
 static constexpr UINT overlayModifiers=MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN;
@@ -610,8 +619,10 @@ static bool SaveHotkeyEdit(HWND h){
     hotkeyEdited=false;return true;
 }
 static void SelectSettingsSection(int section){
+    if(section==1&&!switcher)section=2;
     settingsSection=section;
-    for(int id=10;id<=52;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
+    for(int id=60;id<=65;++id)ShowWindow(GetDlgItem(picker,id),section==2?SW_SHOW:SW_HIDE);
+    for(int id=10;id<=53;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
     resolutionui::Show(section==1);
     resolutionui::Status();
     RedrawWindow(picker,NULL,NULL,RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -655,6 +666,13 @@ static void LayoutPicker(HWND h){
     place(10,px(12),px(72),left,std::max(px(80),buttons-px(84)));
     place(11,px(12),buttons,px(90),px(30));place(12,px(112),buttons,px(90),px(30));
     place(51,px(212),buttons,px(100),px(30));place(52,px(322),buttons,px(100),px(30));
+    place(53,px(432),buttons,px(80),px(30));
+    place(60,px(24),px(35),width-px(48),px(30));
+    place(61,px(24),px(80),width-px(48),px(54));
+    place(62,px(24),px(150),px(130),px(110));
+    place(63,px(170),px(148),px(170),px(32));
+    place(64,px(355),px(148),px(120),px(32));
+    place(65,px(24),px(205),width-px(48),px(70));
     place(13,width-px(202),buttons,px(90),px(30));place(14,width-px(102),buttons,px(90),px(30));
     place(36,right,px(78),rightWidth,px(25));
     place(40,right,px(112),px(110),px(24));place(30,field,px(108),rightWidth-px(124),px(180));
@@ -672,7 +690,7 @@ static void LayoutPicker(HWND h){
     SetWindowPos(GetDlgItem(h,80),NULL,px(12),px(5),px(150),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
     SetWindowPos(GetDlgItem(h,81),NULL,px(174),px(5),px(170),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
     SetWindowPos(GetDlgItem(h,82),NULL,width-px(124),px(5),px(112),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
-    SetWindowPos(GetDlgItem(h,83),NULL,px(356),px(5),px(160),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
+    SetWindowPos(GetDlgItem(h,84),NULL,px(352),px(5),px(82),px(30),SWP_NOZORDER|SWP_NOACTIVATE);
     resolutionui::Layout(h,scale,width,height);
     RedrawWindow(h,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
@@ -753,9 +771,23 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SettingControl(h,L"BUTTON",L"硬件监控",80,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"分辨率切换",81,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"关于 / 许可",82,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
-        c=SettingControl(h,L"BUTTON",L"银狼背景",83,0,0,1,1,BS_AUTOCHECKBOX|WS_TABSTOP);
-        SendMessageW(c,BM_SETCHECK,settingsArtworkEnabled?BST_CHECKED:BST_UNCHECKED,0);
-        resolutionui::Create(h);resolutionui::Refresh();resolutionui::CurrentMode();
+        c=SettingControl(h,L"BUTTON",L"自启",53,0,0,1,1,BS_AUTOCHECKBOX|WS_TABSTOP);
+        SendMessageW(c,BM_SETCHECK,resolution::StartupEnabled(),0);
+        SettingControl(h,L"BUTTON",L"插件",84,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
+        const bool installed=SwitcherInstalled();
+        SettingControl(h,L"STATIC",L"AeroResolutionSwitcher",60,0,0,1,1);
+        SettingControl(h,L"STATIC",switcher?L"已加载 · 按游戏进程自动切换分辨率和刷新率":installed?L"插件加载失败，请重新安装。":L"未安装 · 按游戏进程自动切换分辨率和刷新率",61,0,0,1,1);
+        c=SettingControl(h,L"COMBOBOX",L"",62,0,0,1,1,CBS_DROPDOWNLIST|WS_TABSTOP);
+        SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"稳定版");
+        SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"预览版");
+        SendMessageW(c,CB_SETCURSEL,GetPrivateProfileIntW(L"Plugins",L"Preview",0,iniPath)==1,0);
+        SettingControl(h,L"BUTTON",installed?L"检查并更新":L"一键下载安装",63,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
+        EnableWindow(SettingControl(h,L"BUTTON",L"卸载插件",64,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP),installed);
+        SettingControl(h,L"STATIC",L"安装或卸载成功后将重启 AeroPanel，请先保存设置。\n卸载无需联网，已保存的规则会保留。",65,0,0,1,1);
+        resolutionui::Create(h);
+#ifdef AERO_EMBED_TEST_ENGINE
+        resolutionui::Refresh();resolutionui::CurrentMode();
+#endif
         LayoutPicker(h);SelectSettingsSection(settingsSection);return 0;
     }
     if(m==WM_NOTIFY&&resolutionui::Notify(reinterpret_cast<NMHDR*>(l)))return 0;
@@ -798,16 +830,21 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         return 0;
     }
     if(m==WM_COMMAND){int id=LOWORD(w);
-        if(id==83){
-            settingsArtworkEnabled=SendMessageW(GetDlgItem(h,83),BM_GETCHECK,0,0)==BST_CHECKED;
-            SetLocal(L"SilverWolfBackground",settingsArtworkEnabled?1:0);
-            if(settingsArtworkEnabled)LoadSettingsArtwork();else ReleaseSettingsArtwork();
-            RedrawWindow(h,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);return 0;
+        if(id==84){SelectSettingsSection(2);return 0;}
+        if(id==53){
+            bool on=IsDlgButtonChecked(h,53)==BST_CHECKED;
+            if(!resolution::SetStartup(on)){
+                CheckDlgButton(h,53,on?BST_UNCHECKED:BST_CHECKED);
+                MessageBoxW(h,L"无法更改开机自启。",L"AeroPanel",MB_ICONWARNING);
+            }
+            return 0;
         }
-        if(id==51||id==52){
+        if(id==51||id==52||id==63||id==64){
+            const bool plugin=id==63||id==64;
+            if(id==64&&MessageBoxW(h,L"卸载分辨率插件并重启 AeroPanel？已保存的规则会保留。",L"AeroResolutionSwitcher",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return 0;
             const bool checkUpdate=id==52;
-            const wchar_t* title=checkUpdate?L"检查更新":L"检查依赖";
-            const std::wstring script=std::wstring(folder)+(checkUpdate?L"\\Start-AeroPanel.ps1":L"\\Check-Environment.ps1");
+            const wchar_t* title=plugin?L"AeroResolutionSwitcher":checkUpdate?L"检查更新":L"检查依赖";
+            const std::wstring script=std::wstring(folder)+((plugin||checkUpdate)?L"\\Start-AeroPanel.ps1":L"\\Check-Environment.ps1");
             if(GetFileAttributesW(script.c_str())==INVALID_FILE_ATTRIBUTES){
                 MessageBoxW(h,L"缺少检查脚本。请解压完整的 AeroPanel 安装包。",title,MB_ICONWARNING);
                 return 0;
@@ -817,7 +854,13 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             if(length&&length<MAX_PATH){
                 const std::wstring powershell=std::wstring(systemDirectory)+L"\\WindowsPowerShell\\v1.0\\powershell.exe";
                 std::wstring arguments=L"-NoProfile -NoExit -ExecutionPolicy Bypass -File \""+script+L"\"";
-                if(checkUpdate){
+                if(plugin){
+                    const bool preview=SendDlgItemMessageW(h,62,CB_GETCURSEL,0,0)==1;
+                    if(id==63)WritePrivateProfileStringW(L"Plugins",L"Preview",preview?L"1":L"0",iniPath);
+                    arguments+=id==64?L" -Plugin Remove":L" -Plugin Install";
+                    arguments+=L" -UpdateFromProcessId "+std::to_wstring(GetCurrentProcessId());
+                    arguments+=preview?L" -Channel Preview":L" -Channel Stable";
+                }else if(checkUpdate){
                     const int channel=MessageBoxW(h,L"选择更新渠道：\n是：稳定版\n否：预览版\n取消：返回",title,MB_YESNOCANCEL|MB_ICONQUESTION);
                     if(channel!=IDYES&&channel!=IDNO)return 0;
                     arguments+=L" -UpdateFromProcessId "+std::to_wstring(GetCurrentProcessId())+
@@ -830,7 +873,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v3.0.24\n硬件监控 + 分辨率切换\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.0.0\n性能监控 + 可选分辨率插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -872,7 +915,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_PRINTCLIENT){PaintSettingsBackground(h,(HDC)w);return 0;}
     if(m==WM_DRAWITEM){DRAWITEMSTRUCT* item=(DRAWITEMSTRUCT*)l;if(item->CtlType==ODT_BUTTON){
         const bool disabled=(item->itemState&ODS_DISABLED)!=0;
-        HBRUSH brush=CreateSolidBrush((item->itemState&ODS_SELECTED)||(item->CtlID==80+settingsSection)?RGB(42,78,100):RGB(49,56,65));
+        HBRUSH brush=CreateSolidBrush((item->itemState&ODS_SELECTED)||(item->CtlID==(settingsSection==2?84:80+settingsSection))?RGB(42,78,100):RGB(49,56,65));
         FillRect(item->hDC,&item->rcItem,brush);DeleteObject(brush);
         brush=CreateSolidBrush(disabled?RGB(82,88,98):RGB(0,150,210));FrameRect(item->hDC,&item->rcItem,brush);DeleteObject(brush);
         wchar_t text[80];GetWindowTextW(item->hwndItem,text,80);SetBkMode(item->hDC,TRANSPARENT);SetTextColor(item->hDC,disabled?RGB(144,151,162):RGB(225,235,240));

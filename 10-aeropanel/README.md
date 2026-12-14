@@ -1,6 +1,6 @@
-# AeroPanel v3.0.24
+# AeroPanel 4.0.0-preview.1 构建与维护
 
-使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、便携构建脚本、112 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
+使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、安装向导、127 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
 
 主程序：`.build/AeroPanel.exe`。测试程序：`.build/SuiteTests.exe`，结果：`.build/test-results.txt`。
 
@@ -18,7 +18,7 @@
 | D3D9 / D3D9Ex | PresentMon | Windows D3D9 Present 开始事件（1） |
 | D3D10 / D3D11 / D3D12 | PresentMon | Windows DXGI Present 开始事件（42、178） |
 | OpenGL / Vulkan | PresentMon | 没有独立备用采集，系统事件不可用时保留 N/A |
-| Windows 桌面 | 浮窗固定刷新周期 | GDI 1 Hz |
+| Windows 桌面 | 前台进程呈现事件 | 无有效样本时显示 N/A |
 
 Direct3D 备用采集按前台进程或指定 PID 筛选，分别处理各交换链和事件版本，避免重复计算。统计口径是画面提交间隔。CS2 和《地平线 4》已实测详细 DXGI 事件；旧 DXGI 和 D3D9 路径仍需逐游戏确认。没有向游戏注入代码。
 
@@ -35,7 +35,7 @@ dotnet publish src/BoardVoltage.csproj -c Release -r win-x64 -p:PublishAot=true 
 快捷键可通过 AeroPanel.ini 的 [Hotkey] 节配置，Key=121 表示 F10，Modifiers=3 表示 Ctrl + Alt。修饰键掩码为 Alt=1、Ctrl=2、Shift=4、Win=8。
 ## 环境检查与安装
 
-在 AeroPanel 解压目录打开 PowerShell，运行：
+在 AeroPanel 安装目录打开 PowerShell，运行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Check-Environment.ps1
@@ -45,18 +45,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Check-Environment.ps1
 
 可加 `-OpenPawnIODownload` 打开官方下载页。下载后，将 `-PawnIOInstaller "安装器的完整路径"` 加到上述命令末尾，脚本验证安装器签名并打开安装向导，Windows 会请求管理员授权。安装后重启 AeroPanel。CPU 和主板仍需有对应的传感器支持。
 
-## 启动时自动更新
+## 主程序与安装包构建
 
-将 `Start-AeroPanel.ps1` 放在 `AeroPanel.exe` 同目录。退出托盘里正在运行的 AeroPanel，再在该目录运行：
+在 Windows x64 下使用 Zig 0.15.2、Inno Setup 6.7.4 和 PowerShell。先按上文构建硬件采集器，在运行时根目录下准备 runtime\board-voltage 和 licenses，后者包含 .NET 及 LibreHardwareMonitor 的许可和第三方声明。
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-AeroPanel.ps1
-```
+    .\build.ps1 -Tests -Preview
+    .\build.ps1 -Preview
+    .\Package-Setup.ps1 -RuntimeRoot .\staging -Tag v4.0.0-preview.1 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 
-启动器从 GitHub 读取最新正式版本。新版优先通过 GitProxy 下载，按 GitHub 提供的 SHA-256 校验，失败后尝试 GitHub 直连。新版和现有配置放在 `versions\v版本号`，原目录可用来回退。请继续使用同一启动脚本进入新版。直接启动 EXE 会打开对应目录下的版本。加 `-CheckOnly` 可只查看版本。更新过程需要目录可写。
+构建会生成主程序安装向导和独立插件 ZIP。中文语言文件首次打包时下载并核对 SHA-256。-Smoke 使用隔离的安装标识和自启测试标记，仅供测试。不得将 SandboxSetup 测试包上传至 Release。
 
-设置页的「检查依赖」发现 PawnIO 缺失时会尝试自动下载已验证的官方安装包，优先使用 GitProxy，失败后改用 GitHub。下载完成后可选择打开安装向导。命令行可加 `-DownloadMissing` 启用同样的流程。
+3.x 首次升级需手动运行安装向导。4.x 在同一路径更新，登录自启由安装向导或主程序「自启」开关控制。只检查版本可运行以下命令。
 
-设置页的「检查更新」发现新版后会自动下载并验证，然后正常退出旧版、迁移设置和规则，并启动新版。AeroPanel 默认通过 Windows UAC 请求管理员权限，以便启动 PresentMon 帧采集。
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-AeroPanel.ps1 -CheckOnly -Channel Preview
 
-开机自启：在「设置 → 分辨率切换」勾选「开机自启（登录 Windows 后）」并保存。取消勾选并保存可关闭。自启会选择本机已安装的最高版本。
+### 插件管理
+
+在设置 → 插件中选择稳定版或预览版，点击「一键下载安装」。已安装时可检查更新或卸载。变更后程序重启，规则保留。显示模式未恢复时先恢复再操作。DLL 与主进程使用相同的 x86 ABI，发行包面向 Windows x64。
+
+主程序与插件共用 GitHub API、GitProxy 和直连下载流程。API 不可用时，经 GitProxy 或 jsDelivr 获取带 RSA 签名的 channels.json。下载包须通过 SHA-256 校验。卸载不访问网络。可将签名索引和插件 ZIP 一起放在主程序旁的 Offline 目录供首次离线安装。
+
+发布时先运行 Package-Switcher.ps1 -Version 版本号，按 AeroResolutionSwitcher-v版本号 创建独立 Release。插件稳定版不要设为 Latest，预览版标记为 Pre-release。用 Sign-Channels.ps1 -Packages 发行包路径数组 -KeyFile 私钥文件 生成索引，涵盖两个组件各渠道的当前包，将 channels.json 提交到 main 的 10-aeropanel 目录。私钥不可放入仓库或发行包。

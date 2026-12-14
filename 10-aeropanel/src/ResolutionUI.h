@@ -193,7 +193,7 @@ static void Refresh(){
     SetWindowTextW(Item(104),c.path.c_str());
     SendMessageW(Item(106),BM_SETCHECK,c.automatic,0);SendMessageW(Item(107),BM_SETCHECK,!c.automatic,0);
     SetDlgItemInt(picker,108,c.width,FALSE);SetDlgItemInt(picker,110,c.height,FALSE);PopulateMonitors(c.monitor);RefreshRates(c.refreshHz);LoadRestoreControls(c);
-    SendMessageW(Item(111),BM_SETCHECK,resolution::StartupEnabled(),0);RefreshRules();EnableInputs();lastStatus.clear();
+    RefreshRules();EnableInputs();lastStatus.clear();
 }
 static void Create(HWND h){
     auto add=[&](const wchar_t* cls,const wchar_t* text,int id,DWORD style=0){return SettingControl(h,cls,text,id,0,0,1,1,style);};
@@ -205,7 +205,6 @@ static void Create(HWND h){
     add(L"BUTTON",L"自定义分辨率",107,BS_AUTORADIOBUTTON|WS_TABSTOP);
     add(L"EDIT",L"2880",108,WS_BORDER|ES_NUMBER|WS_TABSTOP);add(L"STATIC",L"×",109);
     add(L"EDIT",L"2160",110,WS_BORDER|ES_NUMBER|WS_TABSTOP);
-    add(L"BUTTON",L"开机自启（登录 Windows 后）",111,BS_AUTOCHECKBOX|WS_TABSTOP);
     add(L"BUTTON",L"检查模式",112,BS_OWNERDRAW|WS_TABSTOP);add(L"BUTTON",L"试用 15 秒",113,BS_OWNERDRAW|WS_TABSTOP);
     add(L"BUTTON",L"恢复并暂停",114,BS_OWNERDRAW|WS_TABSTOP);add(L"BUTTON",L"保存设置",115,BS_OWNERDRAW|WS_TABSTOP);
     add(L"STATIC",L"",116);add(L"STATIC",L"",117);
@@ -279,7 +278,7 @@ static void Layout(HWND h,double scale,int width,int height){
     place(106,22,174,315,28);place(130,350,174,-1,165);place(107,22,212,155,28);
     place(108,194,212,110,28);place(109,314,214,22,26);place(110,346,212,110,28);place(129,464,212,154,165);place(131,624,212,65,28);
     place(133,22,86,110,28);place(132,145,86,135,28);place(134,290,86,135,28);place(135,435,86,160,165);place(136,605,86,65,28);
-    place(111,22,251,315,28);place(137,350,251,-1,28);
+    place(137,22,251,-1,28);
     place(138,22,284,190,26);
     place(140,22,12,-1,30);place(141,22,52,-1,260);
     for(int i=0;i<3;++i){
@@ -370,7 +369,6 @@ static bool ValidateSingleMode(const resolution::Config& c){
 static bool Read(resolution::Config& c,bool validateProgram){
     c=resolution::config;c.enabled=SendMessageW(Item(100),BM_GETCHECK,0,0)==BST_CHECKED;
     c.platform=4;c.automatic=SendMessageW(Item(106),BM_GETCHECK,0,0)==BST_CHECKED;
-    c.startup=SendMessageW(Item(111),BM_GETCHECK,0,0)==BST_CHECKED;
     BOOL okW,okH;c.width=GetDlgItemInt(picker,108,&okW,FALSE);c.height=GetDlgItemInt(picker,110,&okH,FALSE);
     if(c.platform<0||c.platform>4||!okW||!okH||c.width<320||c.width>16384||c.height<200||c.height>16384){MessageBoxW(picker,L"请选择监听模式并填写有效宽高（320～16384 / 200～16384）。",L"设置",MB_ICONWARNING);return false;}
     c.restoreWidth=c.restoreHeight=c.restoreHz=0;
@@ -555,7 +553,6 @@ static bool Command(int id){
     if(id==115){
         auto c=resolution::config;c.platform=4;
         c.enabled=SendMessageW(Item(100),BM_GETCHECK,0,0)==BST_CHECKED;
-        c.startup=SendMessageW(Item(111),BM_GETCHECK,0,0)==BST_CHECKED;
         if(!resolution::SaveForegroundRules(resolution::foregroundRules)||!resolution::SaveConfig(c))
             MessageBoxW(picker,L"保存失败，请查看日志。",L"设置",MB_ICONERROR);
         Status();return true;

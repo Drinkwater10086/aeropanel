@@ -21,6 +21,10 @@ try {
         & $compiler rc /:target x86 /fo $resource 'AeroPanel.rc'
         if ($LASTEXITCODE -ne 0) { throw "Resource build failed: $LASTEXITCODE" }
     } finally { Pop-Location }
+    $plugin = Join-Path $build 'Plugins'
+    New-Item -ItemType Directory -Force $plugin | Out-Null
+    & $compiler c++ (Join-Path $PSScriptRoot 'src\AeroResolutionSwitcher.cpp') -shared -o (Join-Path $plugin 'AeroResolutionSwitcher.dll') -target x86-windows-gnu -Os -s -fno-exceptions -fno-rtti -luser32 -lgdi32 -lshell32 -lcomctl32 -lcomdlg32 -lole32 -luuid -ladvapi32
+    if ($LASTEXITCODE -ne 0) { throw "Plugin build failed: $LASTEXITCODE" }
     $source = Join-Path $PSScriptRoot 'src\AeroPanel.cpp'
     $output = Join-Path $build 'AeroPanel.exe'
     $link = @('-Wl,--subsystem,windows')
