@@ -63,9 +63,10 @@ static void DisplayTests(){
     ResetFake();rejectChange=rejectRestore=true;Check(!Apply(c,false)&&Exists(recoveryFile),"failed_rollback_keeps_recovery");
     rejectChange=rejectRestore=false;Check(Restore()&&!Exists(recoveryFile),"manual_recovery_after_failure");
     ResetFake();Config multi=c;multi.dualMode=true;
-    multi.fallbackModes=L"3840x2160@240; 1920x1080@480";
+    fallbackRows.clear();
+    ParseFallbackModes(L"3840x2160@240; 1920x1080@480",fallbackRows);
     std::wstring storedModes;
-    Check(Apply(multi,false)&&LoadRecovery(saved,&storedModes)&&storedModes==multi.fallbackModes,
+    Check(Apply(multi,false)&&LoadRecovery(saved,&storedModes)&&storedModes==L"3840x2160@240;1920x1080@480",
         "multi_mode_recovery_persists_ordered_candidates");
     rejectRestore=true;
     Check(Restore()&&!Exists(recoveryFile)&&fakeMode.mode.dmPelsWidth==1920&&
@@ -73,6 +74,7 @@ static void DisplayTests(){
     ResetFake();Check(Apply(multi,false),"multi_mode_setup_for_failed_candidates");
     rejectRestore=rejectChange=true;
     Check(!Restore()&&Exists(recoveryFile),"multi_mode_all_failed_keeps_recovery");
+    fallbackRows.clear();
     ResetFake();Config enabled=config;config.enabled=false;
     Check(Apply(c,true)&&preview,"preview_switches_temporarily");previewUntil=GetTickCount64()-1;Tick();
     Check(!preview&&fakeMode.mode.dmPelsWidth==3840&&!Exists(recoveryFile),"preview_timeout_restores_automatically");config=enabled;
@@ -142,6 +144,33 @@ static void ForegroundRuleTests(){
     foregroundExecutable=FakeForeground;scanRuleProcesses=FakeRuleProcesses;
     Config a;a.platform=4;a.enabled=true;a.path=L"C:\\甲\\app.exe";
     Config b=a;b.path=L"C:\\乙\\app.exe";b.automatic=false;b.width=1920;b.height=1080;
+    DeleteFileW(FallbackPath().c_str());
+    const std::wstring legacy=
+        L"1280,960,0,@dual:1,@modes:3840x2160@240;1920x1080@480,@restore:1920x1080@144,@monitor:LCD,A.exe\n"
+        L"1280,960,0,@dual:1,@modes:1920x1080@480;2560x1440@165,@monitor:LCD,B.exe\n"
+        L"1280,960,0,@dual:1,@modes:1280x720@60,C.exe\n";
+    FILE* oldFile=_wfopen(RulesPath().c_str(),L"wb");
+    if(oldFile){fwrite(legacy.data(),sizeof(wchar_t),legacy.size(),oldFile);fclose(oldFile);}
+    ReadForegroundRules();
+    Check(foregroundRules.size()==3&&foregroundRules[0].restoreHz==144&&Exists(FallbackPath()),
+          "legacy_migration_preserves_game_restore_target");
+    Check(ModesForMonitor(L"lcd")==L"3840x2160@240;1920x1080@480;2560x1440@165"&&
+          ModesForMonitor(L"")==L"1280x720@60","legacy_modes_merged_in_order_per_monitor");
+    Check(ModesForMonitor(L"LCD",L"LCD")==ModesForMonitor(L"",L"LCD")&&
+          ModesForMonitor(L"LCD",L"LCD").find(L"1280x720@60")!=std::wstring::npos&&
+          ModesForMonitor(L"other",L"LCD").empty(),"primary_display_alias_only");
+    Check(SaveFallbackRows({}),"clear_standalone_fallback_rows");
+    ReadForegroundRules();
+    Check(fallbackRows.empty(),"cleared_fallback_rows_not_reimported");
+    Config shared;ParseRestoreMode(L"1920x1080@480",shared);
+    Check(SaveFallbackRows({shared})&&SaveForegroundRules({}),"remove_last_game_preserves_shared_modes");
+    ReadForegroundRules();
+    Check(foregroundRules.empty()&&ModesForMonitor(L"")==L"1920x1080@480","standalone_fallback_persisted");
+    Check(Apply(a,false),"shared_modes_apply_without_dual_checkbox");
+    std::wstring snapshot;SavedMode capturedMode;
+    Check(LoadRecovery(capturedMode,&snapshot)&&snapshot==L"1920x1080@480","shared_modes_saved_for_session");
+    Check(SaveFallbackRows({})&&Restore(),"shared_mode_cleanup");
+    ResetFake();
     Check(SaveForegroundRules({a,b}),"foreground_rules_save");
     ReadForegroundRules();
     Check(foregroundRules.size()==2&&MatchForegroundRule(b.path)&&
@@ -324,17 +353,18 @@ static void UiTests(){
     SelectSettingsSection(1);Check((GetWindowLongW(GetDlgItem(picker,100),GWL_STYLE)&WS_VISIBLE)&&!(GetWindowLongW(GetDlgItem(picker,10),GWL_STYLE)&WS_VISIBLE),"resolution_tab_hides_monitor_controls");
     Check(resolution::SaveForegroundRules({}),"rule_table_test_starts_empty");
     resolutionui::RefreshRules();
-    SendMessageW(GetDlgItem(picker,137),BM_SETCHECK,BST_CHECKED,0);
-    SendMessageW(picker,WM_COMMAND,137,0);SendMessageW(picker,WM_COMMAND,138,0);
+    Check(resolution::SaveFallbackRows({})&&IsWindowEnabled(GetDlgItem(picker,138)),"shared_table_without_game_or_dual_mode");
+    SendMessageW(picker,WM_COMMAND,138,0);
     Check(resolutionui::editingModes&&!(GetWindowLongW(GetDlgItem(picker,122),GWL_STYLE)&WS_VISIBLE),
         "recovery_editor_separate_from_game_rule_table");
     SetDlgItemInt(picker,142,3840,FALSE);SetDlgItemInt(picker,143,2160,FALSE);SetDlgItemInt(picker,144,240,FALSE);
     SendMessageW(picker,WM_COMMAND,147,0);
     SetDlgItemInt(picker,142,1920,FALSE);SetDlgItemInt(picker,143,1080,FALSE);SetDlgItemInt(picker,144,480,FALSE);
     SendMessageW(picker,WM_COMMAND,147,0);SendMessageW(picker,WM_COMMAND,149,0);SendMessageW(picker,WM_COMMAND,151,0);
-    wchar_t modeText[128]={};GetDlgItemTextW(picker,139,modeText,128);
-    Check(!resolutionui::editingModes&&std::wstring(modeText)==L"1920x1080@480;3840x2160@240",
-        "recovery_editor_applies_ordered_rows");
+    resolution::ReadForegroundRules();
+    Check(!resolutionui::editingModes&&resolution::ModesForMonitor(L"")==L"1920x1080@480;3840x2160@240",
+        "shared_table_persists_without_game_rules");
+    Check(resolution::ModesForMonitor(L"other-monitor").empty(),"shared_table_monitor_isolation");
     SendMessageW(picker,WM_COMMAND,123,0);
     const std::wstring target=std::wstring(folder)+L"\\ApiProbe.exe";
     SetDlgItemTextW(picker,104,target.c_str());

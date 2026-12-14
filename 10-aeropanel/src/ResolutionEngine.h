@@ -8,7 +8,7 @@
 #include "Startup.h"
 #include "ResolutionPolicy.h"
 namespace resolution {
-struct Config {bool enabled=false,automatic=true,startup=false,dualMode=false;int platform=2,width=2880,height=2160,refreshHz=0,restoreWidth=0,restoreHeight=0,restoreHz=0;std::wstring path,monitor,fallbackModes;};
+struct Config {bool enabled=false,automatic=true,startup=false,dualMode=false;int platform=2,width=2880,height=2160,refreshHz=0,restoreWidth=0,restoreHeight=0,restoreHz=0;std::wstring path,monitor;};
 struct SavedMode {DWORD magic=0x44535532,version=1;wchar_t device[32]={};DEVMODEW mode={};};
 static Config config,session;
 static Policy policy;
@@ -45,7 +45,6 @@ static std::wstring RestoreModeText(const Config& rule){
         (rule.restoreHz?L"@"+std::to_wstring(rule.restoreHz):L"");
 }
 static bool ParseFallbackModes(const std::wstring& text,std::vector<Config>& modes){
-    if(text.size()>511)return false;
     if(text.empty())return true;
     size_t start=0;
     for(;;){
@@ -61,7 +60,61 @@ static bool ParseFallbackModes(const std::wstring& text,std::vector<Config>& mod
         start=end+1;
     }
 }
-static void ParseForegroundRule(const wchar_t* text,std::vector<Config>& rules){
+// The ordered recovery table belongs to the display, never to an executable.
+static std::vector<Config> fallbackRows;
+static bool migrationPending=false;
+static std::wstring FallbackPath(){return std::wstring(iniPath)+L".fallback";}
+static bool SameFallback(const Config& a,const Config& b){
+    return !_wcsicmp(a.monitor.c_str(),b.monitor.c_str())&&a.restoreWidth==b.restoreWidth&&
+        a.restoreHeight==b.restoreHeight&&a.restoreHz==b.restoreHz;
+}
+static bool SaveFallbackRows(const std::vector<Config>& rows){
+    const auto path=FallbackPath(),temp=path+L".tmp";
+    FILE* file=_wfopen(temp.c_str(),L"wb");
+    if(!file)return false;
+    bool ok=true;
+    for(const auto& mode:rows){
+        const auto line=RestoreModeText(mode)+L"\t"+mode.monitor+L"\n";
+        if(fwrite(line.data(),sizeof(wchar_t),line.size(),file)!=line.size()){ok=false;break;}
+    }
+    if(fflush(file)||_commit(_fileno(file)))ok=false;
+    if(fclose(file))ok=false;
+    if(!ok||!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
+        DeleteFileW(temp.c_str());return false;
+    }
+    fallbackRows=rows;migrationPending=false;
+    return true;
+}
+static bool LoadFallbackRows(std::vector<Config>& rows){
+    FILE* f=_wfopen(FallbackPath().c_str(),L"rb");
+    if(!f)return false;
+    std::wstring line;
+    wchar_t ch;bool ok=true;
+    while(fread(&ch,1,sizeof(ch),f)==sizeof(ch)){
+        if(ch!=L'\n'){line+=ch;continue;}
+        const auto split=line.find(L'\t');
+        Config mode;
+        if(split==std::wstring::npos||!ParseRestoreMode(line.substr(0,split),mode)||!mode.restoreHz){
+            ok=false;break;
+        }
+        mode.monitor=line.substr(split+1);rows.push_back(std::move(mode));line.clear();
+    }
+    ok=ok&&line.empty()&&!ferror(f)&&ftell(f)%sizeof(wchar_t)==0;
+    fclose(f);return ok;
+}
+static std::wstring ModesForMonitor(const std::wstring& monitor,const std::wstring& primaryId=L""){
+    std::wstring text;
+    for(const auto& row:fallbackRows){
+        const auto& target=monitor.empty()?primaryId:monitor;
+        const auto& source=row.monitor.empty()?primaryId:row.monitor;
+        if(_wcsicmp(source.c_str(),target.c_str()))continue;
+        if(!text.empty())text+=L";";
+        text+=RestoreModeText(row);
+    }
+    return text;
+}
+static void ParseForegroundRule(const wchar_t* text,std::vector<Config>& rules,std::vector<Config>& legacy){
+    std::vector<Config> modes;
     unsigned width=0,height=0,automatic=0;int end=0;
     if(swscanf(text,L"%u,%u,%u,%n",&width,&height,&automatic,&end)!=3||
        end<=0||!text[end]||width<320||width>16384||height<200||height>16384||automatic>1)return;
@@ -70,9 +123,7 @@ static void ParseForegroundRule(const wchar_t* text,std::vector<Config>& rules){
     if(rule.path.rfind(L"@modes:",0)==0){
         const auto end=rule.path.find(L',',7);
         if(end==std::wstring::npos)return;
-        rule.fallbackModes=rule.path.substr(7,end-7);
-        std::vector<Config> modes;
-        if(!rule.dualMode||!ParseFallbackModes(rule.fallbackModes,modes))return;
+        if(!rule.dualMode||!ParseFallbackModes(rule.path.substr(7,end-7),modes))return;
         rule.path.erase(0,end+1);
     }
     if(rule.path.rfind(L"@restore:",0)==0){
@@ -98,10 +149,15 @@ static void ParseForegroundRule(const wchar_t* text,std::vector<Config>& rules){
         rule.path.clear();
     }
     rule.width=(int)width;rule.height=(int)height;rule.automatic=automatic!=0;
+    for(auto& m:modes){
+        m.monitor=rule.monitor;
+        if(std::none_of(legacy.begin(),legacy.end(),[&](const Config& other){return SameFallback(m,other);}))
+            legacy.push_back(std::move(m));
+    }
     rules.push_back(std::move(rule));
 }
 static void ReadForegroundRules(){
-    std::vector<Config> loaded;
+    std::vector<Config> loaded,legacy;
     const auto path=RulesPath();
     FILE* file=_wfopen(path.c_str(),L"rb");
     if(file){
@@ -111,7 +167,7 @@ static void ReadForegroundRules(){
         size_t count;
         while((count=fread(buffer,sizeof(wchar_t),1024,file))!=0){
             for(size_t i=0;i<count;++i){
-                if(buffer[i]==L'\n'){ParseForegroundRule(line.c_str(),loaded);line.clear();}
+                if(buffer[i]==L'\n'){ParseForegroundRule(line.c_str(),loaded,legacy);line.clear();}
                 else line+=buffer[i];
             }
         }
@@ -128,12 +184,24 @@ static void ReadForegroundRules(){
             const auto key=std::to_wstring(i);
             wchar_t text[1200]={};
             GetPrivateProfileStringW(L"ForegroundResolution",key.c_str(),L"",text,1200,iniPath);
-            ParseForegroundRule(text,loaded);
+            ParseForegroundRule(text,loaded,legacy);
         }
+    }
+    std::vector<Config> rows;
+    migrationPending=false;
+    if(LoadFallbackRows(rows))fallbackRows.swap(rows);
+    else if(GetFileAttributesW(FallbackPath().c_str())==INVALID_FILE_ATTRIBUTES&&GetLastError()==ERROR_FILE_NOT_FOUND){
+        fallbackRows.swap(legacy);
+        if(!fallbackRows.empty()&&!SaveFallbackRows(fallbackRows)){
+            migrationPending=true;Log(L"Resolution: could not migrate fallback modes; keeping original rules.");
+        }
+    }else{
+        migrationPending=true;Log(L"Resolution: cannot read fallback table; file retained.");
     }
     foregroundRules.swap(loaded);++ruleRevision;
 }
 static bool SaveForegroundRules(const std::vector<Config>& rules){
+    if(migrationPending)return false;
     const auto path=RulesPath(),temp=path+L".tmp";
     FILE* file=_wfopen(temp.c_str(),L"wb");
     if(!file)return false;
@@ -141,7 +209,7 @@ static bool SaveForegroundRules(const std::vector<Config>& rules){
     for(const auto& rule:rules){
         const auto target=rule.platform<3?L"@delta:"+std::to_wstring(rule.platform):rule.path;
         const auto line=std::to_wstring(rule.width)+L","+std::to_wstring(rule.height)+L","+
-            std::to_wstring(rule.automatic)+L","+(rule.dualMode?L"@dual:1,":L"")+(rule.dualMode&&!rule.fallbackModes.empty()?L"@modes:"+rule.fallbackModes+L",":L"")+(rule.restoreWidth?L"@restore:"+RestoreModeText(rule)+L",":L"")+(rule.monitor.empty()?L"":L"@monitor:"+rule.monitor+L",")+(rule.refreshHz?L"@hz:"+std::to_wstring(rule.refreshHz)+L",":L"")+target+L"\n";
+            std::to_wstring(rule.automatic)+L","+(rule.dualMode?L"@dual:1,":L"")+(rule.restoreWidth?L"@restore:"+RestoreModeText(rule)+L",":L"")+(rule.monitor.empty()?L"":L"@monitor:"+rule.monitor+L",")+(rule.refreshHz?L"@hz:"+std::to_wstring(rule.refreshHz)+L",":L"")+target+L"\n";
         if(fwrite(line.data(),sizeof(wchar_t),line.size(),file)!=line.size()){ok=false;break;}
     }
     if(fflush(file)||_commit(_fileno(file)))ok=false;
@@ -226,11 +294,14 @@ static bool CurrentFor(const Config& cfg,SavedMode& saved){
 static bool LoadRecovery(SavedMode& saved,std::wstring* fallback=nullptr){
     FILE* f=_wfopen(recoveryFile.c_str(),L"rb");if(!f)return false;
     bool ok=fread(&saved,1,sizeof(saved),f)==sizeof(saved);
-    wchar_t extra[512]={};
-    const size_t bytes=fread(extra,1,sizeof(extra),f);
-    ok=ok&&!ferror(f)&&bytes<sizeof(extra)&&bytes%sizeof(wchar_t)==0;
+    std::wstring modes;
+    wchar_t extra[512];size_t bytes;
+    while((bytes=fread(extra,1,sizeof(extra),f))!=0){
+        if(bytes%sizeof(wchar_t)){ok=false;break;}
+        modes.append(extra,bytes/sizeof(wchar_t));
+    }
+    ok=ok&&!ferror(f);
     fclose(f);
-    std::wstring modes(extra,bytes/sizeof(wchar_t));
     std::vector<Config> validated;
     ok=ok&&ParseFallbackModes(modes,validated);
     if(ok&&fallback)*fallback=std::move(modes);
@@ -377,13 +448,26 @@ static bool Apply(const Config& value,bool isPreview){
     if(Exists(recoveryFile)){pendingRecovery=true;Note(L"存在恢复记录，请先恢复原显示模式");return false;}
     SavedMode before;DEVMODEW target;LONG code;
     if(!FindMode(value,before,target,code)){Note(L"目标显示模式未通过验证，代码 "+std::to_wstring(code));return false;}
+    std::wstring fallback;
+    if(!isPreview&&!fallbackRows.empty()){
+        // A named primary display and the default-primary alias share the same queue.
+        std::wstring primaryId;
+        SavedMode primary;
+        if(value.monitor.empty()){
+            for(const auto& choice:Monitors())
+                if(!_wcsicmp(choice.device.c_str(),before.device)){primaryId=choice.id;break;}
+        }else if(display.current(primary)&&!_wcsicmp(primary.device,before.device)){
+            primaryId=value.monitor;
+        }
+        fallback=ModesForMonitor(value.monitor,primaryId);
+    }
     const bool explicitRestore=value.restoreWidth&&!isPreview;
     SavedMode recovery=before;
     if(explicitRestore){
         Config desired=value;desired.automatic=false;
         desired.width=value.restoreWidth;desired.height=value.restoreHeight;desired.refreshHz=value.restoreHz;
         if(!FindMode(desired,recovery,recovery.mode,code,&before)){
-            if(!value.dualMode||value.fallbackModes.empty()){
+            if(fallback.empty()){
                 Note(L"指定的恢复模式未通过驱动验证，未切换游戏分辨率，代码 "+std::to_wstring(code));return false;
             }
             recovery=before;
@@ -392,7 +476,6 @@ static bool Apply(const Config& value,bool isPreview){
         }
     }
     if(!explicitRestore&&target.dmPelsWidth==before.mode.dmPelsWidth&&target.dmPelsHeight==before.mode.dmPelsHeight&&target.dmDisplayFrequency==before.mode.dmDisplayFrequency){Note(L"当前模式已是目标模式，无需切换");return false;}
-    const auto fallback=value.dualMode&&!isPreview?value.fallbackModes:L"";
     if(!SaveRecovery(before,fallback)){Note(L"无法保存恢复记录，已取消切换");return false;}
     original=before;session=value;
     code=display.change(before.device,&target,NULL,0,NULL);
@@ -417,7 +500,7 @@ static bool SwitchActiveRule(const Config& value){
         Note(L"目标显示器不可用，尝试恢复原显示模式");
         Restore();return false;
     }
-    if(_wcsicmp(current.device,baseline.device)||session.restoreWidth||value.restoreWidth||!session.fallbackModes.empty()||!value.fallbackModes.empty()){
+    if(_wcsicmp(current.device,baseline.device)||session.restoreWidth||value.restoreWidth||_wcsicmp(session.monitor.c_str(),value.monitor.c_str())){
         if(!Restore()||!Apply(value,false))return false;
         policy.active=true;
         return true;
