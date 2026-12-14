@@ -166,6 +166,17 @@ static void ForegroundRuleTests(){
     Check(SaveFallbackRows({shared})&&SaveForegroundRules({}),"remove_last_game_preserves_shared_modes");
     ReadForegroundRules();
     Check(foregroundRules.empty()&&ModesForMonitor(L"")==L"1920x1080@480","standalone_fallback_persisted");
+    Check(Apply(a,false),"drift_apply");
+    config=a;policy.active=true;activeGameProcess=CreateEventW(NULL,TRUE,FALSE,NULL);
+    fakeMode.mode.dmPelsWidth=3840;verifyAt=1;nextPoll=0;Tick();
+    SavedMode untouched;
+    Check(fakeMode.mode.dmPelsWidth==2880&&repairs==1&&LoadRecovery(untouched)&&untouched.mode.dmPelsWidth==3840,"live_handle_rechecks_reset_preserves_recovery");
+    fakeMode.mode.dmPelsWidth=3840;nextPoll=0;Tick();
+    Check(repairs==1,"drift_retry_cooldown");
+    for(int i=0;i<3;++i){fakeMode.mode.dmPelsWidth=3840;verifyAt=1;nextPoll=0;Tick();}
+    Check(repairs==3&&!verifyAt,"drift_retry_bounded");
+    Check(Restore()&&fakeMode.mode.dmPelsWidth==3840,"drift_exit_restores_original");
+    ResetFake();
     Check(Apply(a,false),"shared_modes_apply_without_dual_checkbox");
     std::wstring snapshot;SavedMode capturedMode;
     Check(LoadRecovery(capturedMode,&snapshot)&&snapshot==L"1920x1080@480","shared_modes_saved_for_session");

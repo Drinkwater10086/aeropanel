@@ -444,6 +444,43 @@ static bool Restore(){
     preview=false;previewUntil=0;pendingRecovery=false;policy.active=false;ReleaseActiveGameProcess();
     Note(L"已恢复为 "+std::to_wstring(saved.mode.dmPelsWidth)+L" × "+std::to_wstring(saved.mode.dmPelsHeight)+L" @ "+std::to_wstring(saved.mode.dmDisplayFrequency)+L" Hz");return true;
 }
+// Keep the original recovery file intact if a launcher or game resets the desktop.
+static DEVMODEW activeTarget{};
+static ULONGLONG verifyAt=0,fastUntil=0;
+static unsigned repairs=0;
+static bool SameTarget(const DEVMODEW& a,const DEVMODEW& b){
+    return a.dmPelsWidth==b.dmPelsWidth&&a.dmPelsHeight==b.dmPelsHeight&&
+           a.dmDisplayFrequency==b.dmDisplayFrequency&&a.dmBitsPerPel==b.dmBitsPerPel;
+}
+static void ArmVerification(const DEVMODEW& mode){
+    activeTarget=mode;repairs=0;verifyAt=GetTickCount64()+1500;fastUntil=verifyAt+30000;
+    SavedMode current;
+    if(CurrentFor(session,current)&&!_wcsicmp(current.device,original.device)){
+        Log((L"Resolution apply: target="+DescribeMode(mode)+L"; readback="+DescribeMode(current.mode)+L"; exe="+session.path).c_str());
+        Note(SameTarget(mode,current.mode)?L"已切换为 "+DescribeMode(mode):L"显示模式未生效，等待复查");
+    }else Note(L"已提交显示模式，等待复查");
+}
+static void VerifyActiveMode(ULONGLONG now){
+    if(!verifyAt||now<verifyAt||!policy.active||!config.enabled)return;
+    verifyAt=now+(now<fastUntil?3000:30000);
+    SavedMode actual;
+    if(!CurrentFor(session,actual)||_wcsicmp(actual.device,original.device))return;
+    if(SameTarget(actual.mode,activeTarget))return;
+    if(repairs>=3){
+        verifyAt=0;Note(L"显示模式反复被重置，已停止重试，退出时仍将恢复");return;
+    }
+    if(!Exists(recoveryFile))return;
+    auto mode=activeTarget;
+    ++repairs;verifyAt=now+5000;
+    LONG code=display.change(actual.device,&mode,NULL,CDS_TEST,NULL);
+    if(code==DISP_CHANGE_SUCCESSFUL)code=display.change(actual.device,&mode,NULL,0,NULL);
+    SavedMode after;
+    bool read=CurrentFor(session,after)&&!_wcsicmp(actual.device,after.device);
+    Log((L"Resolution retry "+std::to_wstring(repairs)+L": exe="+session.path+L"; previous="+DescribeMode(actual.mode)+
+        L"; target="+DescribeMode(activeTarget)+L"; result="+DisplayResult(code)+L"; readback="+
+        (read?DescribeMode(after.mode):L"unavailable")).c_str());
+    Note(read&&SameTarget(after.mode,activeTarget)?L"已重新应用 "+DescribeMode(activeTarget):L"显示模式重试未生效");
+}
 static bool Apply(const Config& value,bool isPreview){
     if(Exists(recoveryFile)){pendingRecovery=true;Note(L"存在恢复记录，请先恢复原显示模式");return false;}
     SavedMode before;DEVMODEW target;LONG code;
@@ -486,7 +523,9 @@ static bool Apply(const Config& value,bool isPreview){
         Restore();return false;
     }
     preview=isPreview;previewUntil=isPreview?GetTickCount64()+15000:0;
-    Note(isPreview?L"试用中，15 秒后自动恢复":L"已切换为 "+std::to_wstring(target.dmPelsWidth)+L" × "+std::to_wstring(target.dmPelsHeight)+L" @ "+std::to_wstring(target.dmDisplayFrequency)+L" Hz");return true;
+    if(isPreview)Note(L"试用中，15 秒后自动恢复");
+    else ArmVerification(target);
+    return true;
 }
 // Retain the original recovery record while moving between active rules.
 static bool SwitchActiveRule(const Config& value){
@@ -523,7 +562,7 @@ static bool SwitchActiveRule(const Config& value){
         }
     }
     session=value;
-    Note(L"已应用新规则： "+std::to_wstring(target.dmPelsWidth)+L" × "+std::to_wstring(target.dmPelsHeight));
+    ArmVerification(target);
     return true;
 }
 struct ProcessInfo {std::wstring name,path;DWORD session=0;bool identifiable=false;DWORD pid=0;};
@@ -628,14 +667,14 @@ static void Tick(){
         nextPoll=now+1000;
         if(now<retryAt)return;
         if(activeGameProcess){
-            if(policy.active&&config.enabled&&WaitForSingleObject(activeGameProcess,0)==WAIT_TIMEOUT)return;
+            if(policy.active&&config.enabled&&WaitForSingleObject(activeGameProcess,0)==WAIT_TIMEOUT){VerifyActiveMode(now);return;}
             ReleaseActiveGameProcess();
         }
         static std::vector<ProcessInfo> entries;entries.clear();DWORD ownSession=0;
         if(!scanRuleProcesses(entries,ownSession))return;
         if(policy.active&&config.enabled){
             const auto state=MatchPath(session,entries,ownSession);
-            if(state==Presence::Present)WatchActiveGame(entries,ownSession);
+            if(state==Presence::Present){WatchActiveGame(entries,ownSession);VerifyActiveMode(now);}
             if(state!=Presence::Absent)return;
         }
         const Config* match=nullptr;
