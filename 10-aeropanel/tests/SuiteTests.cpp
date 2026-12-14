@@ -1,6 +1,21 @@
 #define AERO_EMBED_TEST_ENGINE
 #define wWinMain SuiteEntryNotUsed
 #include "../src/AeroPanel.cpp"
+namespace mouseTest {
+static int values[3]={6,10,1};
+static BOOL FakeMouse(UINT action,UINT,PVOID data,UINT){
+    if(action==SPI_GETMOUSE)memcpy(data,values,sizeof(values));
+    else if(action==SPI_SETMOUSE)memcpy(values,data,sizeof(values));
+    else return FALSE;
+    return TRUE;
+}
+#define TYPE 3
+#define SystemParametersInfoW FakeMouse
+#include "../src/TuningAction.inl"
+#undef SystemParametersInfoW
+#undef TYPE
+}
+
 #undef wWinMain
 #include "../src/SwitcherApi.h"
 #include <assert.h>
@@ -403,6 +418,37 @@ static void UiTests(){
     SendMessageW(picker,WM_COMMAND,84,0);
     Check(settingsSection==2&&(GetWindowLongW(GetDlgItem(picker,63),GWL_STYLE)&WS_VISIBLE)&&
         !(GetWindowLongW(GetDlgItem(picker,122),GWL_STYLE)&WS_VISIBLE),"plugin_management_page");
+    {
+        auto limiter=LoadLibraryExW((std::wstring(folder)+L"\\Plugins\\AeroFrameLimiter.dll").c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto checkRate=limiter?(int(*)())GetProcAddress(limiter,"TestLimiter"):nullptr;
+        Check(checkRate&&checkRate()==0,"limiter_rates");
+        Check(limiter&&GetProcAddress(limiter,"ShowLimiter")&&GetDlgItem(picker,76)&&FindResourceW(limiter,MAKEINTRESOURCEW(101),MAKEINTRESOURCEW(5)),"limiter_dialog");
+        if(limiter)FreeLibrary(limiter);
+        auto frame=LoadLibraryExW((std::wstring(folder)+L"\\Plugins\\AeroFrame.dll").c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto sys=LoadLibraryExW((std::wstring(folder)+L"\\Plugins\\AeroSystemOptimize.dll").c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        using Fn=int(*)(HANDLE);
+        Fn priority=frame?(Fn)GetProcAddress(frame,"GamePriority"):nullptr;
+        Check(priority&&sys&&GetProcAddress(sys,"GamePower")&&GetProcAddress(sys,"MousePrecision"),"tuning_exports");
+        HANDLE self=GetCurrentProcess();
+        DWORD before=GetPriorityClass(self);
+        if(priority){
+            int result=priority(self);
+            Check(before==NORMAL_PRIORITY_CLASS?(result==1&&GetPriorityClass(self)==ABOVE_NORMAL_PRIORITY_CLASS):result==2,"priority_behavior");
+            Check(priority(nullptr)==0&&GetPriorityClass(self)==before,"priority_restore");
+        }
+        Check(mouseTest::Apply(self)==1&&!mouseTest::values[2]&&mouseTest::Apply(nullptr)==0&&mouseTest::values[2]==1,"mouse_restore");
+        mouseTest::Apply(self);mouseTest::values[0]=8;
+        Check(mouseTest::Apply(nullptr)==0&&mouseTest::values[0]==8&&!mouseTest::values[2],"mouse_preserve_user_change");
+        if(frame)FreeLibrary(frame);
+        if(sys)FreeLibrary(sys);
+    }
+
+    Check(SendDlgItemMessageW(picker,60,CB_GETCOUNT,0,0)==4,"plugin_catalog");
+    for(int i=3;i>=0;--i){
+        SendDlgItemMessageW(picker,60,CB_SETCURSEL,i,0);
+        SendMessageW(picker,WM_COMMAND,MAKEWPARAM(60,CBN_SELCHANGE),0);
+        Check(SelectedPlugin(picker)==i&&GetWindowTextLengthW(GetDlgItem(picker,65))>20,"plugin_help");
+    }
     Check(SendDlgItemMessageW(picker,62,CB_GETCOUNT,0,0)==2,"plugin_channel_choices");
     wchar_t testDll[MAX_PATH]={};
     DWORD length=GetEnvironmentVariableW(L"AEROPANEL_TEST_DLL",testDll,MAX_PATH);

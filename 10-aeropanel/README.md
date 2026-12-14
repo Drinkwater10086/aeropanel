@@ -1,6 +1,6 @@
-# AeroPanel 4.0.0 构建与维护
+# AeroPanel 4.1.0 构建与维护
 
-使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、安装向导、139 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
+使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、安装向导、156 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
 
 主程序：`.build/AeroPanel.exe`。测试程序：`.build/SuiteTests.exe`，结果：`.build/test-results.txt`。
 
@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Check-Environment.ps1
 
     .\build.ps1 -Tests
     .\build.ps1
-    .\Package-Setup.ps1 -RuntimeRoot .\staging -Tag v4.0.0 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+    .\Package-Setup.ps1 -RuntimeRoot .\staging -Tag v4.1.0 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 
 构建会生成主程序安装向导和独立插件 ZIP。中文语言文件首次打包时下载并核对 SHA-256。-Smoke 使用隔离的安装标识和自启测试标记，仅供测试。不得将 SandboxSetup 测试包上传至 Release。
 
@@ -66,3 +66,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Check-Environment.ps1
 主程序与插件共用 GitHub API、GitProxy 和直连下载流程。API 不可用时，经 GitProxy 或 jsDelivr 获取带 RSA 签名的 channels.json。下载包须通过 SHA-256 校验。卸载不访问网络。可将签名索引和插件 ZIP 一起放在主程序旁的 Offline 目录供首次离线安装。
 
 发布时先运行 Package-Switcher.ps1 -Version 版本号，按 AeroResolutionSwitcher-v版本号 创建独立 Release。插件稳定版不要设为 Latest，预览版标记为 Pre-release。用 Sign-Channels.ps1 -Packages 发行包路径数组 -KeyFile 私钥文件 生成索引，涵盖两个组件各渠道的当前包，将 channels.json 提交到 main 的 10-aeropanel 目录。私钥不可放入仓库或发行包。
+
+## 4.1 插件打包
+
+运行 build.ps1 后使用 Package-Plugins.ps1 打包帧格、系统优化和锁帧。分辨率插件继续由 Package-Switcher.ps1 打包。每个 ZIP 包含一个同名 DLL 和 plugin.json。安装时按组件分别保存元数据。签名清单需列出所有在线渠道的实际发布包。锁帧使用 NVIDIA NVAPI DRS 声明子集，许可见 src/NVIDIA-DRS.txt。

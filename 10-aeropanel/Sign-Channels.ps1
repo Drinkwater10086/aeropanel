@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 # Supply the latest stable and preview packages of both components together.
 $releases = foreach ($package in $Packages) {
     $name = Split-Path $package -Leaf
-    if ($name -cnotmatch '^(AeroPanel-|AeroResolutionSwitcher-)(v\d+\.\d+\.\d+(-preview\.\d+)?)(-win-x64\.zip|-Setup\.exe)$') {throw "Invalid filename: $name"}
+    if ($name -cnotmatch '^(AeroPanel-|AeroResolutionSwitcher-|AeroFrame-|AeroSystemOptimize-|AeroFrameLimiter-)(v\d+\.\d+\.\d+(-preview\.\d+)?)(-win-x64\.zip|-Setup\.exe)$') {throw "Invalid filename: $name"}
     if (($Matches[1] -eq 'AeroPanel-') -ne ($Matches[4] -eq '-Setup.exe')) {throw 'Wrong package type'}
     $tag = if ($Matches[1] -eq 'AeroPanel-') {$Matches[2]} else {$Matches[1]+$Matches[2]}
     $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash

@@ -25,6 +25,18 @@ try {
     New-Item -ItemType Directory -Force $plugin | Out-Null
     & $compiler c++ (Join-Path $PSScriptRoot 'src\AeroResolutionSwitcher.cpp') -shared -o (Join-Path $plugin 'AeroResolutionSwitcher.dll') -target x86-windows-gnu -Os -s -fno-exceptions -fno-rtti -luser32 -lgdi32 -lshell32 -lcomctl32 -lcomdlg32 -lole32 -luuid -ladvapi32
     if ($LASTEXITCODE -ne 0) { throw "Plugin build failed: $LASTEXITCODE" }
+
+    $limFlags=if($Tests){'-DLIMITER_TESTS'}else{'-DLIMITER_RELEASE'}
+    $limObj=Join-Path $build 'limiter.obj'
+    & $compiler rc /:target x86 /fo $limObj (Join-Path $PSScriptRoot 'src\Limiter.rc')
+    if($LASTEXITCODE){throw 'Limiter resource build failed'}
+    & $compiler c++ (Join-Path $PSScriptRoot 'src\Limiter.cpp') $limFlags $limObj -shared -o (Join-Path $plugin 'AeroFrameLimiter.dll') -target x86-windows-gnu -Os -s -fno-exceptions -fno-rtti -luser32 -lcomdlg32 -lshell32 -ladvapi32
+    if($LASTEXITCODE){throw 'Limiter build failed'}
+    foreach($feature in 'AeroFrame','AeroSystemOptimize'){
+        $flag=if($feature -eq 'AeroFrame'){'-DFRAME_PLUGIN'}else{'-DSYSTEM_PLUGIN'}
+        & $compiler c++ (Join-Path $PSScriptRoot 'src\GameTuning.cpp') $flag -shared -o (Join-Path $plugin "$feature.dll") -target x86-windows-gnu -Os -s -fno-exceptions -fno-rtti -luser32
+        if($LASTEXITCODE){throw "$feature build failed"}
+    }
     $source = Join-Path $PSScriptRoot 'src\AeroPanel.cpp'
     $output = Join-Path $build 'AeroPanel.exe'
     $link = @('-Wl,--subsystem,windows')

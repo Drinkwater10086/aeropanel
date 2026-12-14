@@ -1,4 +1,5 @@
-param([switch]$CheckOnly, [int]$UpdateFromProcessId, [ValidateSet("Stable","Preview")][string]$Channel = "Stable", [ValidateSet("Install","Remove")][string]$Plugin)
+param([switch]$CheckOnly, [int]$UpdateFromProcessId, [ValidateSet("Stable","Preview")][string]$Channel = "Stable", [ValidateSet("Install","Remove")][string]$Plugin,
+    [ValidateSet('AeroResolutionSwitcher','AeroFrame','AeroSystemOptimize','AeroFrameLimiter')][string]$ComponentName='AeroResolutionSwitcher')
 $ErrorActionPreference = 'Stop'
 $repo = 'Drinkwater10086/aeropanel'
 $active = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'AeroPanel.exe')
@@ -10,7 +11,7 @@ $offline = Join-Path $PSScriptRoot 'Offline'
 function Find-Release($component) {
     $headers = @{'User-Agent'='AeroPanel-Updater'; Accept='application/vnd.github+json'}
     $api = "https://api.github.com/repos/$repo/releases"
-    $prefix = if ($component -eq 'AeroPanel') { 'v' } else { 'AeroResolutionSwitcher-v' }
+    $prefix = if ($component -eq 'AeroPanel') { 'v' } else { "$component-v" }
     $preview = $Channel -eq 'Preview'
     $pattern = "^$prefix\d+\.\d+\.\d+" + $(if ($preview) {'-preview\.\d+$'} else {'$'})
     function Select-Release($items) {
@@ -21,7 +22,7 @@ function Find-Release($component) {
     $sources = @('github',"https://api.gitproxy.dev/raw.githubusercontent.com/$repo/main/10-aeropanel/channels.json","https://cdn.jsdelivr.net/gh/$repo@main/10-aeropanel/channels.json")
     $localIndex = Join-Path $offline 'channels.json'
     if (Test-Path -LiteralPath $localIndex) {
-        if ($component -eq 'AeroPanel' -or (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Plugins\AeroResolutionSwitcher.dll'))) {
+        if ($component -eq 'AeroPanel' -or (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Plugins\$component.dll"))) {
             $sources += 'offline'
         } else { $sources = @('offline') + $sources }
     }
@@ -87,9 +88,11 @@ function Receive-Package($release,$name,$stage) {
 
 function Invoke-PluginChange {
     $root = Join-Path $PSScriptRoot 'Plugins'
-    $dll = 'AeroResolutionSwitcher.dll'
+    $dll = "$ComponentName.dll"
+    $metadata = if ($ComponentName -eq 'AeroResolutionSwitcher') {'plugin.json'} else {"$ComponentName.json"}
+    $prefix = "$ComponentName-v"
     $live = Join-Path $root $dll
-    $info = Join-Path $root 'plugin.json'
+    $info = Join-Path $root $metadata
     if ($Plugin -eq 'Remove' -and !(Test-Path -LiteralPath $live)) { return }
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'display-recovery.bin')) {
         throw 'Restore the display mode before changing the plugin.'
@@ -99,14 +102,14 @@ function Invoke-PluginChange {
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
         if ($Plugin -eq 'Install') {
-            $release = Find-Release 'AeroResolutionSwitcher'
+            $release = Find-Release $ComponentName
             $tag = $release.tag_name
             $name = "$tag-win-x64.zip"
             if ((Test-Path -LiteralPath $info) -and (Test-Path -LiteralPath $live)) {
                 $installed = (Get-Content -LiteralPath $info -Raw | ConvertFrom-Json).tag
-                if ($installed -match '^AeroResolutionSwitcher-v(\d+\.\d+\.\d+(-preview\.\d+)?)$' -and
+                if ($installed -match ('^'+$prefix+'(\d+\.\d+\.\d+(-preview\.\d+)?)$') -and
                     $installed.Contains('-preview.') -eq $tag.Contains('-preview.') -and
-                    [version]$installed.Substring('AeroResolutionSwitcher-v'.Length).Replace('-preview.','.') -gt [version]$tag.Substring('AeroResolutionSwitcher-v'.Length).Replace('-preview.','.')) {
+                    [version]$installed.Substring($prefix.Length).Replace('-preview.','.') -gt [version]$tag.Substring($prefix.Length).Replace('-preview.','.')) {
                     Write-Host 'Installed plugin is newer than the index.'; return
                 }
             }
@@ -116,17 +119,17 @@ function Invoke-PluginChange {
             $archive = [IO.Compression.ZipFile]::OpenRead($zip)
             try {
                 if ($archive.Entries.Count -ne 2) { throw 'Unexpected plugin package contents.' }
-                foreach ($leaf in $dll,'plugin.json') {
-                    $entry = $archive.GetEntry($leaf)
+                foreach ($leaf in $dll,$metadata) {
+                    $entry = if ($leaf -eq $metadata) { $archive.GetEntry('plugin.json') } else { $archive.GetEntry($leaf) }
                     if (!$entry -or $entry.Length -gt 16MB) { throw 'Invalid plugin archive.' }
                     [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $tmp $leaf))
                 }
             } finally { $archive.Dispose() }
-            $meta = Get-Content -LiteralPath (Join-Path $tmp 'plugin.json') -Raw | ConvertFrom-Json
+            $meta = Get-Content -LiteralPath (Join-Path $tmp $metadata) -Raw | ConvertFrom-Json
             if ($meta.abi -ne 1 -or $meta.tag -cne $tag -or $meta.arch -ne 'x86') { throw 'Incompatible plugin.' }
             if ((Test-Path -LiteralPath $live) -and (Test-Path -LiteralPath $info) -and
                 (Get-FileHash -LiteralPath $live).Hash -eq (Get-FileHash -LiteralPath (Join-Path $tmp $dll)).Hash -and
-                (Get-FileHash -LiteralPath $info).Hash -eq (Get-FileHash -LiteralPath (Join-Path $tmp 'plugin.json')).Hash) {
+                (Get-FileHash -LiteralPath $info).Hash -eq (Get-FileHash -LiteralPath (Join-Path $tmp $metadata)).Hash) {
                 Write-Host 'Plugin already up to date.'; return
             }
         }
@@ -144,7 +147,7 @@ function Invoke-PluginChange {
         $saved = @()
         $added = @()
         try {
-            foreach ($leaf in $dll,'plugin.json') {
+            foreach ($leaf in $dll,$metadata) {
                 $dest = Join-Path $root $leaf
                 if (Test-Path -LiteralPath $dest) {
                     [IO.File]::Move($dest,(Join-Path $tmp "old-$leaf"))
@@ -160,7 +163,7 @@ function Invoke-PluginChange {
             foreach ($leaf in $saved) { [IO.File]::Move((Join-Path $tmp "old-$leaf"),(Join-Path $root $leaf)) }
             throw
         }
-        Write-Host "AeroResolutionSwitcher $Plugin OK"
+        Write-Host "$ComponentName $Plugin OK"
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         if ($restartPanel) { Start-Process -FilePath $active.FullName -WorkingDirectory $active.DirectoryName -WindowStyle Hidden }

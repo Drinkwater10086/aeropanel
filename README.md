@@ -1,14 +1,14 @@
 # AeroPanel
 
-Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平均帧率、1% Low、0.1% Low 和硬件传感器数据。4.0 将分辨率和刷新率自动切换拆为可选插件 **AeroResolutionSwitcher**。
+Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平均帧率、1% Low、0.1% Low 和硬件传感器数据。4.1 支持四种可选插件的独立安装、更新和卸载。
 
 ## 下载
 
 | 版本 | 下载 | 适用场景 |
 | --- | --- | --- |
-| 4.0.0 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.0.0/AeroPanel-v4.0.0-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.0.0) | 中文安装向导、插件管理、原目录升级 |
+| 4.1.0 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.1.0/AeroPanel-v4.1.0-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.1.0) | 中文安装向导、插件管理、原目录升级 |
 | 3.0.23 历史版 | [便携版 ZIP](https://github.com/Drinkwater10086/aeropanel/releases/download/v3.0.23/AeroPanel-v3.0.23-win-x64.zip) | 继续使用内置分辨率切换的 3.x |
-| 分辨率插件 1.0.2 | [插件说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) | 仅用于 4.0，可在主程序内安装 |
+| 分辨率插件 1.0.2 | [插件说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) | 用于 4.x，可在主程序内安装 |
 
 **3.x 首次升级到 4.0 需要手动运行一次安装程序。** 旧更新器只识别 ZIP。已安装 4.0 预览版的用户请分别在主程序和插件中选择稳定版更新。
 
@@ -21,10 +21,32 @@ Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平�
 
 4.x 安装版共用一个安装目录和卸载入口。切换渠道在原目录覆盖，保留设置和规则。安装程序不会扫描并删除手动复制到其他目录的便携版。卸载请前往 Windows 设置 → 应用 → 已安装的应用。
 
+## 四个可选插件
+
+在 **设置 → 插件** 顶部选择插件，再选渠道。首次点击「一键下载安装」，已安装时点击「检查并更新」。三个新插件首发仅提供稳定版。卸载不需要联网，AeroPanel 保留配置。操作会重启主程序，请先保存设置并退出游戏。
+
+帧格和系统优化共用一个游戏本体路径，各项默认关闭。锁帧单独选择目标。分辨率切换使用自己的多条规则。
+
+### [AeroResolutionSwitcher](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2)
+
+分辨率切换｜为游戏本体 EXE 设置显示器、分辨率和刷新率。游戏切到后台仍保持目标模式，退出后按规则恢复。可配置多模显示器的备用恢复列表，建议先试用 15 秒。
+
+### [AeroFrame](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroFrame-v1.0.0)
+
+帧格｜选择游戏本体 EXE 并勾选优先级。游戏在前台且原优先级为普通时，临时提升到高于正常，切出时尝试恢复。受保护进程可能拒绝修改。此插件不锁帧，也不保证提升 FPS。
+
+### [AeroSystemOptimize](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroSystemOptimize-v1.0.0)
+
+系统优化｜选定游戏在前台时，可分别关闭该进程的执行速度节流和系统指针加速，切出后尝试恢复。关闭节流可能增加耗电。鼠标选项影响整个桌面，使用原始输入的游戏可能不受影响，强制结束后请检查系统鼠标设置。
+
+### [AeroFrameLimiter](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroFrameLimiter-v1.0.0)
+
+锁帧｜点击「锁帧设置」选择全局或 EXE。NVIDIA 驱动支持整数上限，无需 RTSS 常驻。已安装 RTSS 的用户可使用 Async、Front Edge Sync、Back Edge Sync、NVIDIA Reflex，支持三位小数，需运行 RTSS。Reflex 需兼容的 NVIDIA GPU 和 DX11/12 游戏。避免同时启用两种限帧。设置按程序名或驱动配置共享，卸载不会清除上限，如需关闭请先在对应区域保存 0。
+
 ## 插件与更新
 
 - **主程序** · 在硬件监控页点击「检查更新」并选择渠道。可用的新安装包通过 SHA-256 校验后执行升级。可用「自启」开关更改登录启动设置。
-- **分辨率插件** · 在「插件」页选择稳定版或预览版，点击「一键下载安装」或「检查并更新」。[插件稳定版 v1.0.2](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) 修复游戏启动过程中分辨率被重置后未重新应用的问题。主程序 4.0.0 安装包内置插件为 1.0.1，请在插件页单独更新。卸载无需联网，已保存的规则会保留。操作前请先保存设置，变更后程序会重启。
+- **分辨率插件** · 在「插件」页选择稳定版或预览版，点击「一键下载安装」或「检查并更新」。[插件稳定版 v1.0.2](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) 修复游戏启动过程中分辨率被重置后未重新应用的问题。4.1.0 安装向导可选装分辨率插件 1.0.2。卸载无需联网，已保存的规则会保留。操作前请先保存设置，变更后程序会重启。
 - **分辨率规则** · 选择游戏本体 EXE、显示器、宽高和刷新率，按需指定恢复模式。启用自动切换后，程序切到后台仍保留游戏模式，退出后恢复。插件稳定版可直接打开「备用恢复规则」，按显示器管理所有游戏共用的备用模式。首选恢复失败后从上到下依次尝试。旧列表自动合并去重，保存在安装目录的 AeroPanel.ini.fallback 中。建议先用「检查模式」和「试用 15 秒」。
 - **下载网络** · 优先通过 GitProxy 下载，失败后尝试 GitHub 直连。GitHub API 不可用时会尝试通过 GitProxy 或 jsDelivr 获取签名索引。代理可用性和缓存更新速度取决于网络环境。
 
@@ -40,7 +62,7 @@ Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平�
 
 [构建和打包](10-aeropanel/README.md) · [本版变更](10-aeropanel/RELEASE-NOTES.md) · [测试记录](10-aeropanel/TESTING.md)
 
-主程序 4.0 与插件 1.0.2 通过 144 项回归检查。安装与渠道切换使用本机隔离安装标识和本地 HTTP 服务测试。历史版本目录 01–09 与原仓库 `delta_restiming` 的提交记录保留。
+主程序 4.1.0 通过 156 项回归检查。安装与渠道切换使用本机隔离安装标识和本地 HTTP 服务测试。历史版本目录 01–09 与原仓库 `delta_restiming` 的提交记录保留。
 
 ## 来源与第三方许可
 

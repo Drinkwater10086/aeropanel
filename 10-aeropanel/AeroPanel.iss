@@ -52,6 +52,7 @@ Source: "Start-AeroPanel.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Start-InstalledAeroPanel.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Check-Environment.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "PresentMon-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "src\NVIDIA-DRS.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#RuntimeRoot}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#RuntimeRoot}\runtime\board-voltage\BoardVoltage.exe"; DestDir: "{app}\runtime\board-voltage"; Flags: ignoreversion
 Source: "{#RuntimeRoot}\runtime\board-voltage\*MonoPosixHelper.dll"; DestDir: "{app}\runtime\board-voltage"; Flags: ignoreversion
@@ -76,6 +77,12 @@ Type: files; Name: "{app}\Plugins\AeroResolutionSwitcher.dll"
 Type: files; Name: "{app}\Plugins\plugin.json"
 Type: files; Name: "{app}\runtime\ApiProbe.exe"
 Type: files; Name: "{app}\runtime\PresentMon.exe"
+Type: files; Name: "{app}\Plugins\AeroFrame.dll"
+Type: files; Name: "{app}\Plugins\AeroFrame.json"
+Type: files; Name: "{app}\Plugins\AeroSystemOptimize.dll"
+Type: files; Name: "{app}\Plugins\AeroSystemOptimize.json"
+Type: files; Name: "{app}\Plugins\AeroFrameLimiter.dll"
+Type: files; Name: "{app}\Plugins\AeroFrameLimiter.json"
 Type: dirifempty; Name: "{app}\Plugins"
 Type: dirifempty; Name: "{app}\runtime"
 
