@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$RuntimeRoot,
     [Parameter(Mandatory)][ValidatePattern('^v\d+\.\d+\.\d+(-preview\.\d+)?$')][string]$Tag,
-    [string]$PluginVersion='1.0.0',
+    [string]$PluginVersion='1.0.1',
     [string]$Compiler="$PSScriptRoot\.build\inno\ISCC.exe",
     [switch]$Smoke
 )

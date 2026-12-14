@@ -1,4 +1,4 @@
-param([ValidatePattern('^\d+\.\d+\.\d+(-preview\.\d+)?$')][string]$Version='1.0.0')
+param([ValidatePattern('^\d+\.\d+\.\d+(-preview\.\d+)?$')][string]$Version='1.0.1')
 $ErrorActionPreference='Stop'
 $tag="AeroResolutionSwitcher-v$Version"
 $dir=Join-Path $PSScriptRoot '.build\Plugins'

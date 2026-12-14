@@ -1,6 +1,6 @@
-# AeroPanel 4.0.0-preview.1 构建与维护
+# AeroPanel 4.0.0 构建与维护
 
-使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、安装向导、127 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
+使用和构建说明见 [仓库首页](../README.md)。当前目录包含原生 C++ 源码、PresentMon 2.3.1 内嵌数据及许可、安装向导、139 项回归测试与匿名化的帧事件回放样本。发行二进制在 GitHub Releases 下载。
 
 主程序：`.build/AeroPanel.exe`。测试程序：`.build/SuiteTests.exe`，结果：`.build/test-results.txt`。
 
@@ -49,15 +49,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Check-Environment.ps1
 
 在 Windows x64 下使用 Zig 0.15.2、Inno Setup 6.7.4 和 PowerShell。先按上文构建硬件采集器，在运行时根目录下准备 runtime\board-voltage 和 licenses，后者包含 .NET 及 LibreHardwareMonitor 的许可和第三方声明。
 
-    .\build.ps1 -Tests -Preview
-    .\build.ps1 -Preview
-    .\Package-Setup.ps1 -RuntimeRoot .\staging -Tag v4.0.0-preview.1 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+    .\build.ps1 -Tests
+    .\build.ps1
+    .\Package-Setup.ps1 -RuntimeRoot .\staging -Tag v4.0.0 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 
 构建会生成主程序安装向导和独立插件 ZIP。中文语言文件首次打包时下载并核对 SHA-256。-Smoke 使用隔离的安装标识和自启测试标记，仅供测试。不得将 SandboxSetup 测试包上传至 Release。
 
 3.x 首次升级需手动运行安装向导。4.x 在同一路径更新，登录自启由安装向导或主程序「自启」开关控制。只检查版本可运行以下命令。
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-AeroPanel.ps1 -CheckOnly -Channel Preview
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-AeroPanel.ps1 -CheckOnly -Channel Stable
 
 ### 插件管理
 
