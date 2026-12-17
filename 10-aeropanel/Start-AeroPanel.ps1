@@ -148,7 +148,8 @@ function Invoke-PluginChange {
             $worker = Get-Process -Name AeroProcessManager -ErrorAction SilentlyContinue
             foreach ($proc in $worker) {
                 if ($proc.Path -ne $live) {continue}
-                if (!$proc.CloseMainWindow() -or !$proc.WaitForExit(10000)) {throw 'Close process manager and restore managed processes before changing plugin.'}
+                Start-Process -FilePath $live -ArgumentList '--quit' -WindowStyle Hidden -Wait
+                if (!$proc.WaitForExit(10000)) {throw 'Close process manager and restore managed processes before changing plugin.'}
             }
         }
         $saved = @()

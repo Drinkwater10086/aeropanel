@@ -619,6 +619,22 @@ static bool SaveHotkeyEdit(HWND h){
     }
     hotkeyEdited=false;return true;
 }
+static HANDLE processWorker=nullptr;
+static ULONGLONG nextWorkerCheck=0;
+static void ProcessWorkerTick(){
+ auto now=GetTickCount64();if(now<nextWorkerCheck)return;nextWorkerCheck=now+5000;
+ if(processWorker){if(WaitForSingleObject(processWorker,0)==WAIT_TIMEOUT)return;CloseHandle(processWorker);processWorker=nullptr;}
+ auto exe=std::wstring(folder)+L"\\Plugins\\AeroProcessManager.exe";
+ if(GetFileAttributesW(exe.c_str())==INVALID_FILE_ATTRIBUTES)return;
+ auto config=std::wstring(folder)+L"\\Plugins\\ProcessRules.ini";
+ unsigned n=GetPrivateProfileIntW(L"Rules",L"Count",0,config.c_str());bool enabled=false;
+ for(unsigned i=0;i<n&&!enabled;i++){auto k=L"Rule"+std::to_wstring(i);enabled=GetPrivateProfileIntW(k.c_str(),L"Enabled",0,config.c_str())!=0;}
+ if(!enabled)return;
+ auto command=L"\""+exe+L"\" --background --parent="+std::to_wstring(GetCurrentProcessId());
+ STARTUPINFOW si={sizeof(si)};si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;PROCESS_INFORMATION pi={};
+ if(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,folder,&si,&pi)){processWorker=pi.hProcess;CloseHandle(pi.hThread);Log(L"Process manager background listener started.");}
+ else Log(L"Process manager background listener failed to start.");
+}
 static const wchar_t* components[]={L"AeroResolutionSwitcher",L"AeroFrame",L"AeroSystemOptimize",L"AeroFrameLimiter",L"AeroProcessManager"};
 static int SelectedPlugin(HWND h){
     int i=(int)SendDlgItemMessageW(h,60,CB_GETCURSEL,0,0);
@@ -635,7 +651,7 @@ static void RefreshPlugin(HWND h){
         L"按 EXE 路径匹配，游戏退出后恢复。可单独设定显示器和备用恢复模式。\n请在桌面模式下更新或卸载，规则保留。",
         L"选择游戏本体并勾选优先级。仅将普通优先级提升到高于正常。\n游戏切到后台时恢复。受保护进程可能拒绝修改。",
         L"可分别关闭目标进程的执行速度节流和系统鼠标加速。\n仅游戏在前台时应用。可能增加耗电，强制退出后请检查鼠标设置。",
-        L"驱动限帧无需 RTSS。原版四种模式需安装并运行 RTSS。\n两者请勿叠加。卸载前如需解除上限，请在对应区域保存 0。",L"通过规则保存 EXE 路径和核心分配。启动管理器后自动监听。\\n关闭管理器会恢复本次修改；卸载保留 ProcessRules.ini。"};
+        L"驱动限帧无需 RTSS。原版四种模式需安装并运行 RTSS。\n两者请勿叠加。卸载前如需解除上限，请在对应区域保存 0。",L"通过规则保存 EXE 路径和核心分配。启用规则后随 AeroPanel 自动后台监听。\\n关闭窗口继续后台监听；退出 AeroPanel 后恢复。卸载保留 ProcessRules.ini。"};
     SetDlgItemTextW(h,65,help[i]);
     bool found=HasPlugin(i);
     std::wstring label=found?L"已安装":L"未安装";
@@ -952,7 +968,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.1.1\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.1.2\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -1125,7 +1141,7 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
                 ReadFrames();
                 nextFramePoll=now+475;
             }
-            resolution::Tick();tuning::Tick();
+            resolution::Tick();tuning::Tick();ProcessWorkerTick();
         }return 0;
     case WM_HOTKEY:if(w==overlayHotkeyId&&(!picker||GetFocus()!=GetDlgItem(picker,49)))ToggleOverlay();return 0;
     case WM_APP+18:ToggleOverlay();return 0;
@@ -1137,7 +1153,7 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_DISPLAYCHANGE:RestorePosition();RefreshPanel();resolutionui::DisplayChanged();return 0;
     case WM_CONTEXTMENU:ShowMenu();return 0;
     case WM_CLOSE:DestroyWindow(h);return 0;
-    case WM_DESTROY:UnregisterHotKey(h,overlayHotkeyId);tuning::Stop();resolution::Shutdown();DeleteTray();KillTimer(h,1);KillTimer(h,2);if(picker)DestroyWindow(picker);PostQuitMessage(0);return 0;
+    case WM_DESTROY:UnregisterHotKey(h,overlayHotkeyId);tuning::Stop();if(processWorker){CloseHandle(processWorker);processWorker=nullptr;}resolution::Shutdown();DeleteTray();KillTimer(h,1);KillTimer(h,2);if(picker)DestroyWindow(picker);PostQuitMessage(0);return 0;
     }return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){

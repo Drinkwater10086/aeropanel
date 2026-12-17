@@ -10,6 +10,7 @@
 struct Entry{DWORD pid;std::wstring name,path;};
 static std::vector<Entry> rows;
 static HWND win,list,combo,status;static HWND cores[64];
+static bool background=false,quitting=false;static HANDLE parentProcess=nullptr;
 static bool watching=false;static DWORD watchedPid=0;static std::wstring targetPath;static DWORD_PTR targetMask=0;static int targetPriority=2;
 static DWORD selected;static HANDLE held;static DWORD oldPriority;static DWORD_PTR oldMask;static std::wstring ini;
 static DWORD levels[]={IDLE_PRIORITY_CLASS,BELOW_NORMAL_PRIORITY_CLASS,NORMAL_PRIORITY_CLASS,ABOVE_NORMAL_PRIORITY_CLASS,HIGH_PRIORITY_CLASS,REALTIME_PRIORITY_CLASS};
@@ -191,7 +192,8 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  control(L"BUTTON",L"新建",34,135,780,100,30,0);control(L"BUTTON",L"添加 / 更新规则",35,245,780,170,30,0);control(L"BUTTON",L"删除所选",36,430,780,130,30,0);
  refresh();topology();loadRules();SetTimer(h,1,1000,nullptr);return 0;
  }
- if(m==WM_TIMER){rulesTick();return 0;}
+ if(m==WM_APP+40){quitting=true;PostMessageW(h,WM_CLOSE,0,0);return 0;}
+ if(m==WM_TIMER){if(parentProcess&&WaitForSingleObject(parentProcess,0)==WAIT_OBJECT_0){quitting=true;PostMessageW(h,WM_CLOSE,0,0);return 0;}rulesTick();return 0;}
  if(m==WM_COMMAND){
  switch(LOWORD(w)){
  case 30:if(HIWORD(w)==LBN_SELCHANGE){
@@ -226,20 +228,29 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  case 17:{auto e=pick();if(!e||e->path.empty())break;wchar_t b[64];GetPrivateProfileStringW(e->path.c_str(),L"Mask",L"0",b,64,ini.c_str());auto mask=_wcstoui64(b,nullptr,10);int p=GetPrivateProfileIntW(e->path.c_str(),L"Priority",2,ini.c_str());if(!mask||p<0||p>5){note(L"没有有效规则。");break;}for(int i=0;i<64;i++)SendMessageW(cores[i],BM_SETCHECK,(mask&(1ULL<<i))?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(combo,CB_SETCURSEL,p,0);note(L"已加载规则，点击应用生效。");break;}
  }return 0;
  }
- if(m==WM_CLOSE){for(auto&r:rules){ruleRestore(r);if(r.handle)return 0;}restore();if(held)return 0;DestroyWindow(h);return 0;}
+ if(m==WM_CLOSE){if(parentProcess&&!quitting){ShowWindow(h,SW_HIDE);return 0;}for(auto&r:rules){ruleRestore(r);if(r.handle)return 0;}restore();if(held)return 0;DestroyWindow(h);return 0;}
  if(m==WM_DESTROY){PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 extern "C" __declspec(dllexport) int ShowProcessManager(){
  wchar_t f[32768];GetModuleFileNameW(nullptr,f,32768);ini=f;ini=ini.substr(0,ini.find_last_of(L"\\/"))+L"\\ProcessRules.ini";
  WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=L"AeroProcessPreview";c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hbrBackground=(HBRUSH)(COLOR_BTNFACE+1);RegisterClassW(&c);
  HWND h=CreateWindowW(c.lpszClassName,L"AeroProcessManager · 本机预览",WS_OVERLAPPEDWINDOW&~WS_THICKFRAME,CW_USEDEFAULT,CW_USEDEFAULT,830,870,nullptr,nullptr,c.hInstance,nullptr);
- if(!h)return 1;ShowWindow(h,SW_SHOW);MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}return 0;
+ if(!h)return 1;if(!background)ShowWindow(h,SW_SHOW);MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}return 0;
 }
 #ifndef AS_PLUGIN
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR command,int){
+ background=wcsstr(command,L"--background")!=nullptr;
+ bool quit=wcsstr(command,L"--quit")!=nullptr;
  HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\AeroProcessManagerRules");
- if(GetLastError()==ERROR_ALREADY_EXISTS){HWND h=FindWindowW(L"AeroProcessPreview",nullptr);if(h){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}if(mutex)CloseHandle(mutex);return 0;}
- int rc=ShowProcessManager();if(mutex)CloseHandle(mutex);return rc;
+ if(GetLastError()==ERROR_ALREADY_EXISTS){
+  HWND h=FindWindowW(L"AeroProcessPreview",nullptr);
+  if(h){if(quit)PostMessageW(h,WM_APP+40,0,0);else if(!background){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}}
+  if(mutex)CloseHandle(mutex);return 0;
+ }
+ if(quit){if(mutex)CloseHandle(mutex);return 0;}
+ auto arg=wcsstr(command,L"--parent=");
+ if(arg){DWORD id=wcstoul(arg+9,nullptr,10);parentProcess=OpenProcess(SYNCHRONIZE,FALSE,id);if(!parentProcess){CloseHandle(mutex);return 3;}}
+ int rc=ShowProcessManager();if(parentProcess)CloseHandle(parentProcess);if(mutex)CloseHandle(mutex);return rc;
 }
 #endif
 

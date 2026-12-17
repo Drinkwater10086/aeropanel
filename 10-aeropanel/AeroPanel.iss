@@ -58,6 +58,9 @@ Source: "{#RuntimeRoot}\runtime\board-voltage\BoardVoltage.exe"; DestDir: "{app}
 Source: "{#RuntimeRoot}\runtime\board-voltage\*MonoPosixHelper.dll"; DestDir: "{app}\runtime\board-voltage"; Flags: ignoreversion
 Source: ".build\Plugins\AeroResolutionSwitcher.dll"; DestDir: "{app}\Plugins"; Flags: ignoreversion onlyifdoesntexist; Check: InstallSwitcher
 Source: ".build\Plugins\plugin.json"; DestDir: "{app}\Plugins"; Flags: ignoreversion onlyifdoesntexist; Check: InstallSwitcher
+Source: ".build\Plugins\AeroProcessManager.exe"; DestDir: "{app}\Plugins"; Flags: ignoreversion; Check: HasProcessManager
+Source: ".build\AeroProcessManager-v1.0.1\plugin.json"; DestDir: "{app}\Plugins"; DestName: "AeroProcessManager.json"; Flags: ignoreversion; Check: HasProcessManager
+
 
 #ifndef Smoke
 [Icons]
@@ -89,6 +92,11 @@ Type: dirifempty; Name: "{app}\Plugins"
 Type: dirifempty; Name: "{app}\runtime"
 
 [Code]
+function HasProcessManager: Boolean;
+begin
+ Result := FileExists(ExpandConstant('{app}\Plugins\AeroProcessManager.exe'));
+end;
+
 var
   Previous, Portable: String;
   Migrate, StartupInitialized: Boolean;
