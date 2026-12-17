@@ -619,23 +619,23 @@ static bool SaveHotkeyEdit(HWND h){
     }
     hotkeyEdited=false;return true;
 }
-static const wchar_t* components[]={L"AeroResolutionSwitcher",L"AeroFrame",L"AeroSystemOptimize",L"AeroFrameLimiter"};
+static const wchar_t* components[]={L"AeroResolutionSwitcher",L"AeroFrame",L"AeroSystemOptimize",L"AeroFrameLimiter",L"AeroProcessManager"};
 static int SelectedPlugin(HWND h){
     int i=(int)SendDlgItemMessageW(h,60,CB_GETCURSEL,0,0);
-    return i>=0&&i<4?i:0;
+    return i>=0&&i<5?i:0;
 }
 static bool HasPlugin(int i){
-    auto path=std::wstring(folder)+L"\\Plugins\\"+components[i]+L".dll";
+    auto path=std::wstring(folder)+L"\\Plugins\\"+components[i]+(i==4?L".exe":L".dll");
     return GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES;
 }
 static void RefreshPlugin(HWND h){
     int i=SelectedPlugin(h);
-    const wchar_t* desc[]={L"按游戏切换分辨率和刷新率",L"游戏前台提升 CPU 优先级",L"执行速度节流与指针加速",L"NVIDIA 驱动限帧或 RTSS 四种锁帧模式"};
+    const wchar_t* desc[]={L"按游戏切换分辨率和刷新率",L"游戏前台提升 CPU 优先级",L"执行速度节流与指针加速",L"NVIDIA 驱动限帧或 RTSS 四种锁帧模式",L"进程优先级、核心分配和多条路径规则"};
     const wchar_t* help[]={
         L"按 EXE 路径匹配，游戏退出后恢复。可单独设定显示器和备用恢复模式。\n请在桌面模式下更新或卸载，规则保留。",
         L"选择游戏本体并勾选优先级。仅将普通优先级提升到高于正常。\n游戏切到后台时恢复。受保护进程可能拒绝修改。",
         L"可分别关闭目标进程的执行速度节流和系统鼠标加速。\n仅游戏在前台时应用。可能增加耗电，强制退出后请检查鼠标设置。",
-        L"驱动限帧无需 RTSS。原版四种模式需安装并运行 RTSS。\n两者请勿叠加。卸载前如需解除上限，请在对应区域保存 0。"};
+        L"驱动限帧无需 RTSS。原版四种模式需安装并运行 RTSS。\n两者请勿叠加。卸载前如需解除上限，请在对应区域保存 0。",L"通过规则保存 EXE 路径和核心分配。启动管理器后自动监听。\\n关闭管理器会恢复本次修改；卸载保留 ProcessRules.ini。"};
     SetDlgItemTextW(h,65,help[i]);
     bool found=HasPlugin(i);
     std::wstring label=found?L"已安装":L"未安装";
@@ -654,12 +654,13 @@ static void RefreshPlugin(HWND h){
     SetDlgItemTextW(h,63,found?L"检查并更新":L"一键下载安装");
     EnableWindow(GetDlgItem(h,64),found);
     EnableWindow(GetDlgItem(h,76),HasPlugin(3));
+    EnableWindow(GetDlgItem(h,77),HasPlugin(4));
     for(int n=0;n<3;++n)EnableWindow(GetDlgItem(h,69+n),HasPlugin(n?2:1));
 }
 static void SelectSettingsSection(int section){
     if(section==1&&!switcher)section=2;
     settingsSection=section;
-    for(int id=60;id<=76;++id)ShowWindow(GetDlgItem(picker,id),section==2?SW_SHOW:SW_HIDE);
+    for(int id=60;id<=77;++id)ShowWindow(GetDlgItem(picker,id),section==2?SW_SHOW:SW_HIDE);
     for(int id=10;id<=53;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
     resolutionui::Show(section==1);
     resolutionui::Status();
@@ -710,6 +711,7 @@ static void LayoutPicker(HWND h){
     place(62,px(24),px(150),px(130),px(110));
     place(63,px(170),px(148),px(170),px(32));
     place(64,px(355),px(148),px(120),px(32));
+    place(77,px(24),px(550),px(200),px(32));
     place(76,width-px(230),px(148),px(206),px(32));
     place(66,px(24),px(270),width-px(48),px(28));
     place(67,px(24),px(305),px(135),px(30));place(68,px(170),px(309),width-px(194),px(26));
@@ -822,7 +824,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SettingControl(h,L"BUTTON",L"插件",84,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         const bool installed=SwitcherInstalled();
         c=SettingControl(h,L"COMBOBOX",L"",60,0,0,1,1,CBS_DROPDOWNLIST|WS_TABSTOP);
-        for(auto name:{L"分辨率切换 · AeroResolutionSwitcher",L"帧格 · AeroFrame",L"系统优化 · AeroSystemOptimize",L"锁帧 · AeroFrameLimiter"})
+        for(auto name:{L"分辨率切换 · AeroResolutionSwitcher",L"帧格 · AeroFrame",L"系统优化 · AeroSystemOptimize",L"锁帧 · AeroFrameLimiter",L"进程管理 · AeroProcessManager"})
             SendMessageW(c,CB_ADDSTRING,0,(LPARAM)name);
         SendMessageW(c,CB_SETCURSEL,0,0);
         SettingControl(h,L"STATIC",switcher?L"已加载 · 按游戏进程自动切换分辨率和刷新率":installed?L"插件加载失败，请重新安装。":L"未安装 · 按游戏进程自动切换分辨率和刷新率",61,0,0,1,1);
@@ -834,6 +836,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         EnableWindow(SettingControl(h,L"BUTTON",L"卸载插件",64,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP),installed);
         SettingControl(h,L"STATIC",L"安装或卸载成功后将重启 AeroPanel，请先保存设置。\n卸载无需联网，已保存的规则会保留。",65,0,0,1,1);
         SettingControl(h,L"STATIC",L"游戏优化 · 仅选定的游戏在前台时生效",66,0,0,1,1);
+        SettingControl(h,L"BUTTON",L"进程管理与规则…",77,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"锁帧设置…",76,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"选择游戏…",67,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"STATIC",L"",68,0,0,1,1,SS_PATHELLIPSIS|SS_NOPREFIX);
@@ -890,6 +893,11 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
     }
     if(m==WM_COMMAND){int id=LOWORD(w);
         if(id==60&&HIWORD(w)==CBN_SELCHANGE){RefreshPlugin(h);return 0;}
+        if(id==77){
+            auto file=std::wstring(folder)+L"\\Plugins\\AeroProcessManager.exe";
+            if((INT_PTR)ShellExecuteW(h,L"open",file.c_str(),nullptr,folder,SW_SHOW)<=32)MessageBoxW(h,L"无法启动进程管理插件",L"AeroPanel",MB_ICONWARNING);
+            return 0;
+        }
         if(id==76){
             auto file=std::wstring(folder)+L"\\Plugins\\AeroFrameLimiter.dll";
             HMODULE dll=LoadLibraryExW(file.c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -944,7 +952,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.1.0\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.1.1\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}

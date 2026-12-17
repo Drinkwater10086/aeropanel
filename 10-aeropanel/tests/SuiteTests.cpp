@@ -443,7 +443,7 @@ static void UiTests(){
         if(sys)FreeLibrary(sys);
     }
 
-    Check(SendDlgItemMessageW(picker,60,CB_GETCOUNT,0,0)==4,"plugin_catalog");
+    Check(SendDlgItemMessageW(picker,60,CB_GETCOUNT,0,0)==5,"plugin_catalog");
     for(int i=3;i>=0;--i){
         SendDlgItemMessageW(picker,60,CB_SETCURSEL,i,0);
         SendMessageW(picker,WM_COMMAND,MAKEWPARAM(60,CBN_SELCHANGE),0);

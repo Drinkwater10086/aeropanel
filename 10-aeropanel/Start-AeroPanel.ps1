@@ -1,5 +1,5 @@
-param([switch]$CheckOnly, [int]$UpdateFromProcessId, [ValidateSet("Stable","Preview")][string]$Channel = "Stable", [ValidateSet("Install","Remove")][string]$Plugin,
-    [ValidateSet('AeroResolutionSwitcher','AeroFrame','AeroSystemOptimize','AeroFrameLimiter')][string]$ComponentName='AeroResolutionSwitcher')
+﻿param([switch]$CheckOnly, [int]$UpdateFromProcessId, [ValidateSet("Stable","Preview")][string]$Channel = "Stable", [ValidateSet("Install","Remove")][string]$Plugin,
+    [ValidateSet('AeroResolutionSwitcher','AeroFrame','AeroSystemOptimize','AeroFrameLimiter','AeroProcessManager')][string]$ComponentName='AeroResolutionSwitcher')
 $ErrorActionPreference = 'Stop'
 $repo = 'Drinkwater10086/aeropanel'
 $active = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'AeroPanel.exe')
@@ -88,7 +88,7 @@ function Receive-Package($release,$name,$stage) {
 
 function Invoke-PluginChange {
     $root = Join-Path $PSScriptRoot 'Plugins'
-    $dll = "$ComponentName.dll"
+    $dll = if ($ComponentName -eq "AeroProcessManager") {"AeroProcessManager.exe"} else {"$ComponentName.dll"}
     $metadata = if ($ComponentName -eq 'AeroResolutionSwitcher') {'plugin.json'} else {"$ComponentName.json"}
     $prefix = "$ComponentName-v"
     $live = Join-Path $root $dll
@@ -126,7 +126,7 @@ function Invoke-PluginChange {
                 }
             } finally { $archive.Dispose() }
             $meta = Get-Content -LiteralPath (Join-Path $tmp $metadata) -Raw | ConvertFrom-Json
-            if ($meta.abi -ne 1 -or $meta.tag -cne $tag -or $meta.arch -ne 'x86') { throw 'Incompatible plugin.' }
+            if ($meta.abi -ne 1 -or $meta.tag -cne $tag -or $meta.arch -ne $(if ($ComponentName -eq 'AeroProcessManager') {'x64'} else {'x86'})) { throw 'Incompatible plugin.' }
             if ((Test-Path -LiteralPath $live) -and (Test-Path -LiteralPath $info) -and
                 (Get-FileHash -LiteralPath $live).Hash -eq (Get-FileHash -LiteralPath (Join-Path $tmp $dll)).Hash -and
                 (Get-FileHash -LiteralPath $info).Hash -eq (Get-FileHash -LiteralPath (Join-Path $tmp $metadata)).Hash) {
@@ -144,6 +144,13 @@ function Invoke-PluginChange {
         if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'display-recovery.bin')) { throw 'Display restore pending.' }
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         if ((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked plugin directory rejected.' }
+        if ($ComponentName -eq 'AeroProcessManager') {
+            $worker = Get-Process -Name AeroProcessManager -ErrorAction SilentlyContinue
+            foreach ($proc in $worker) {
+                if ($proc.Path -ne $live) {continue}
+                if (!$proc.CloseMainWindow() -or !$proc.WaitForExit(10000)) {throw 'Close process manager and restore managed processes before changing plugin.'}
+            }
+        }
         $saved = @()
         $added = @()
         try {

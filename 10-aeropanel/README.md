@@ -70,3 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Check-Environment.ps1
 ## 4.1 插件打包
 
 运行 build.ps1 后使用 Package-Plugins.ps1 打包帧格、系统优化和锁帧。分辨率插件继续由 Package-Switcher.ps1 打包。每个 ZIP 包含一个同名 DLL 和 plugin.json。安装时按组件分别保存元数据。签名清单需列出所有在线渠道的实际发布包。锁帧使用 NVIDIA NVAPI DRS 声明子集，许可见 src/NVIDIA-DRS.txt。
+
+## 进程管理插件（本地测试版）
+
+AeroProcessManager 是按需启动的 64 位插件程序，由插件页下载、检查更新和卸载。管理器运行期间每秒匹配已启用的完整 EXE 路径规则。关闭管理器时恢复其本次修改。规则保存在 Plugins/ProcessRules.ini，卸载保留该文件。已提供物理核心和逻辑线程显示、六档手动优先级、多条规则和核心分配。自动规则不使用实时优先级。多处理器组暂不支持修改。当前尚未复用主程序的进程监听。

@@ -83,6 +83,8 @@ Type: files; Name: "{app}\Plugins\AeroSystemOptimize.dll"
 Type: files; Name: "{app}\Plugins\AeroSystemOptimize.json"
 Type: files; Name: "{app}\Plugins\AeroFrameLimiter.dll"
 Type: files; Name: "{app}\Plugins\AeroFrameLimiter.json"
+Type: files; Name: "{app}\Plugins\AeroProcessManager.exe"
+Type: files; Name: "{app}\Plugins\AeroProcessManager.json"
 Type: dirifempty; Name: "{app}\Plugins"
 Type: dirifempty; Name: "{app}\runtime"
 

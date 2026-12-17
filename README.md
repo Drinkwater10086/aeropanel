@@ -6,7 +6,7 @@ Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平�
 
 | 版本 | 下载 | 适用场景 |
 | --- | --- | --- |
-| 4.1.0 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.1.0/AeroPanel-v4.1.0-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.1.0) | 中文安装向导、插件管理、原目录升级 |
+| 4.1.1 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.1.1/AeroPanel-v4.1.1-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.1.1) | 中文安装向导、插件管理、原目录升级 |
 | 3.0.23 历史版 | [便携版 ZIP](https://github.com/Drinkwater10086/aeropanel/releases/download/v3.0.23/AeroPanel-v3.0.23-win-x64.zip) | 继续使用内置分辨率切换的 3.x |
 | 分辨率插件 1.0.2 | [插件说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) | 用于 4.x，可在主程序内安装 |
 
@@ -46,7 +46,7 @@ Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平�
 ## 插件与更新
 
 - **主程序** · 在硬件监控页点击「检查更新」并选择渠道。可用的新安装包通过 SHA-256 校验后执行升级。可用「自启」开关更改登录启动设置。
-- **分辨率插件** · 在「插件」页选择稳定版或预览版，点击「一键下载安装」或「检查并更新」。[插件稳定版 v1.0.2](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) 修复游戏启动过程中分辨率被重置后未重新应用的问题。4.1.0 安装向导可选装分辨率插件 1.0.2。卸载无需联网，已保存的规则会保留。操作前请先保存设置，变更后程序会重启。
+- **分辨率插件** · 在「插件」页选择稳定版或预览版，点击「一键下载安装」或「检查并更新」。[插件稳定版 v1.0.2](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) 修复游戏启动过程中分辨率被重置后未重新应用的问题。4.1.1 安装向导可选装分辨率插件 1.0.2。卸载无需联网，已保存的规则会保留。操作前请先保存设置，变更后程序会重启。
 - **分辨率规则** · 选择游戏本体 EXE、显示器、宽高和刷新率，按需指定恢复模式。启用自动切换后，程序切到后台仍保留游戏模式，退出后恢复。插件稳定版可直接打开「备用恢复规则」，按显示器管理所有游戏共用的备用模式。首选恢复失败后从上到下依次尝试。旧列表自动合并去重，保存在安装目录的 AeroPanel.ini.fallback 中。建议先用「检查模式」和「试用 15 秒」。
 - **下载网络** · 优先通过 GitProxy 下载，失败后尝试 GitHub 直连。GitHub API 不可用时会尝试通过 GitProxy 或 jsDelivr 获取签名索引。代理可用性和缓存更新速度取决于网络环境。
 
@@ -62,10 +62,19 @@ Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平�
 
 [构建和打包](10-aeropanel/README.md) · [本版变更](10-aeropanel/RELEASE-NOTES.md) · [测试记录](10-aeropanel/TESTING.md)
 
-主程序 4.1.0 通过 156 项回归检查。安装与渠道切换使用本机隔离安装标识和本地 HTTP 服务测试。历史版本目录 01–09 与原仓库 `delta_restiming` 的提交记录保留。
+主程序 4.1.1 通过 156 项回归检查。安装与渠道切换使用本机隔离安装标识和本地 HTTP 服务测试。历史版本目录 01–09 与原仓库 `delta_restiming` 的提交记录保留。
 
 ## 来源与第三方许可
 
 分辨率板块依据本仓库 09 版本需求独立实现，保留历史版本供参考。PresentMon 的 MIT 许可证见 [PresentMon-LICENSE.txt](10-aeropanel/PresentMon-LICENSE.txt)，同时内嵌于 EXE。内嵌字节数组位于 `src/CapturePayload.h`，运行时逐字节校验后复用。
 
 历史目录和当前项目未添加新的项目许可证；PresentMon 许可仅适用于该第三方组件。
+
+## 进程管理插件
+
+AeroPanel 4.1.1 稳定版
+
+新增进程管理与核心分配插件，支持完整 EXE 路径规则、优先级、逻辑核心选择及恢复原值。主程序插件页支持五个插件独立安装、更新、卸载。管理器运行期间监听规则，关闭窗口恢复本次修改。暂不支持多处理器组。
+
+4.0.x 和 4.1.0 用户可在检查更新中选择稳定版直接原位升级，保留规则。3.x 旧更新器使用 ZIP，与 4.x 安装包格式不同，请运行安装程序升级。原四插件无需重复下载。
+

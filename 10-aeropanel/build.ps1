@@ -37,6 +37,8 @@ try {
         & $compiler c++ (Join-Path $PSScriptRoot 'src\GameTuning.cpp') $flag -shared -o (Join-Path $plugin "$feature.dll") -target x86-windows-gnu -Os -s -fno-exceptions -fno-rtti -luser32
         if($LASTEXITCODE){throw "$feature build failed"}
     }
+    & $compiler c++ (Join-Path $PSScriptRoot 'src\ProcessManager.cpp') -o (Join-Path $plugin 'AeroProcessManager.exe') -target x86_64-windows-gnu -Os -s -municode '-Wl,--subsystem,windows' -luser32 -ladvapi32 -lcomdlg32
+    if($LASTEXITCODE){throw 'Process manager build failed'}
     $source = Join-Path $PSScriptRoot 'src\AeroPanel.cpp'
     $output = Join-Path $build 'AeroPanel.exe'
     $link = @('-Wl,--subsystem,windows')
@@ -56,3 +58,4 @@ try {
 } finally {
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
 }
+
