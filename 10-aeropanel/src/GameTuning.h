@@ -9,6 +9,7 @@ static Feature items[]={{L"AeroFrame","GamePriority",L"GamePriority",L"帧格 ·
 static wchar_t target[2048];
 static HANDLE tracked;
 static bool watching;
+static DWORD unmatchedPid=0;static ULONGLONG unmatchedUntil=0;
 static void UpdateLabels(){
     if(!picker)return;
     SetDlgItemTextW(picker,68,*target?target:L"尚未选择游戏本体 EXE");
@@ -29,10 +30,11 @@ static bool Stop(){
     return ok;
 }
 static void Load(){
-    Stop();watching=false;
+    Stop();watching=false;unmatchedPid=0;unmatchedUntil=0;
     GetPrivateProfileStringW(L"GameTuning",L"Exe",L"",target,2048,iniPath);
     for(auto& f:items){
-        f.enabled=*target&&GetPrivateProfileIntW(L"GameTuning",f.name,0,iniPath);
+        auto installed=std::wstring(folder)+L"\\Plugins\\"+f.dll+L".dll";
+        f.enabled=GetFileAttributesW(installed.c_str())!=INVALID_FILE_ATTRIBUTES&&*target&&GetPrivateProfileIntW(L"GameTuning",f.name,0,iniPath);
         if(f.result==-3){watching=true;continue;}
         f.result=0;
         if(!f.enabled){
@@ -56,11 +58,12 @@ static void Tick(){
     if(tracked&&pid==GetProcessId(tracked)&&WaitForSingleObject(tracked,0)==WAIT_TIMEOUT)return;
     if(tracked){Stop();for(auto& f:items)if(f.run&&f.result!=-3)f.result=0;UpdateLabels();}
     for(auto& f:items)if(f.result==-3){if(Stop())Load();return;}
-    if(!pid||pid==GetCurrentProcessId())return;
+    if(!pid||pid==GetCurrentProcessId()||(pid==unmatchedPid&&now<unmatchedUntil))return;
     HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,pid);
     if(!h)return;
     wchar_t path[2048];DWORD n=2048;
-    if(!QueryFullProcessImageNameW(h,0,path,&n)||_wcsicmp(path,target)){CloseHandle(h);return;}
+    if(!QueryFullProcessImageNameW(h,0,path,&n)||_wcsicmp(path,target)){unmatchedPid=pid;unmatchedUntil=now+5000;CloseHandle(h);return;}
+    unmatchedPid=0;
     tracked=h;
     for(auto& f:items)if(f.enabled&&f.run){
         f.result=f.run(h);

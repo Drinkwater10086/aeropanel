@@ -443,6 +443,42 @@ static void UiTests(){
         if(sys)FreeLibrary(sys);
     }
 
+    for(int component=0;component<5;component++){
+        SendDlgItemMessageW(picker,60,CB_SETCURSEL,component,0);
+        RefreshPlugin(picker);
+        Check(((GetWindowLongW(GetDlgItem(picker,69),GWL_STYLE)&WS_VISIBLE)!=0)==(component==1),"plugin_priority_context");
+        Check(((GetWindowLongW(GetDlgItem(picker,70),GWL_STYLE)&WS_VISIBLE)!=0)==(component==2),"plugin_power_context");
+        Check(GetWindowTextLengthW(GetDlgItem(picker,61))>10,"plugin_lifecycle_status");
+        Check((GetDlgItem(picker,69)!=nullptr)==(component==1),"plugin_priority_control_owned");
+        Check((GetDlgItem(picker,70)!=nullptr)==(component==2),"plugin_power_control_owned");
+        Check((GetDlgItem(picker,77)!=nullptr)==(component==4),"plugin_manager_control_owned");
+    }
+    SendDlgItemMessageW(picker,60,CB_SETCURSEL,0,0);RefreshPlugin(picker);
+    {
+        auto executable=std::wstring(folder)+L"\\Plugins\\AeroProcessManager.exe";
+        auto temporary=executable+L".absent-test";
+        bool moved=MoveFileW(executable.c_str(),temporary.c_str())!=FALSE;
+        Check(moved,"plugin_absent_fixture");
+        if(moved){
+            SendDlgItemMessageW(picker,60,CB_SETCURSEL,4,0);RefreshPlugin(picker);
+            Check(!GetDlgItem(picker,77)&&!GetDlgItem(picker,64),"uninstalled_plugin_has_no_config_or_uninstall_controls");
+            Check(GetDlgItem(picker,63)&&GetDlgItem(picker,65),"uninstalled_plugin_keeps_catalog_install_and_description");
+            Check(GetFileAttributesW((std::wstring(folder)+L"\\Plugins\\AeroResolutionSwitcher.dll").c_str())!=INVALID_FILE_ATTRIBUTES,"other_plugin_backend_retained");
+            MoveFileW(temporary.c_str(),executable.c_str());RefreshPlugin(picker);
+            Check(GetDlgItem(picker,77)&&GetDlgItem(picker,64),"installed_plugin_recreates_owned_controls");
+        }
+    }
+    {
+        DWORD baselineGdi=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+        DWORD baselineUser=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS);
+        for(int pass=0;pass<100;pass++){
+            SendDlgItemMessageW(picker,60,CB_SETCURSEL,pass%5,0);
+            RefreshPlugin(picker);
+        }
+        SendDlgItemMessageW(picker,60,CB_SETCURSEL,4,0);RefreshPlugin(picker);
+        Check(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=baselineGdi+2,"plugin_switches_release_gdi_resources");
+        Check(GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS)<=baselineUser+3,"plugin_switches_release_user_controls");
+    }
     Check(SendDlgItemMessageW(picker,60,CB_GETCOUNT,0,0)==5,"plugin_catalog");
     for(int i=3;i>=0;--i){
         SendDlgItemMessageW(picker,60,CB_SETCURSEL,i,0);

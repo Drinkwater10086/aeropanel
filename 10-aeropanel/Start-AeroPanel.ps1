@@ -93,6 +93,24 @@ function Invoke-PluginChange {
     $prefix = "$ComponentName-v"
     $live = Join-Path $root $dll
     $info = Join-Path $root $metadata
+    # File ownership is defined locally, never inferred from untrusted package contents.
+    # Shared services reside in AeroPanel.exe and are never plugin uninstall targets.
+    $owners = @{
+        'AeroResolutionSwitcher.dll'=@('AeroResolutionSwitcher')
+        'AeroFrame.dll'=@('AeroFrame')
+        'AeroSystemOptimize.dll'=@('AeroSystemOptimize')
+        'AeroFrameLimiter.dll'=@('AeroFrameLimiter')
+        'AeroProcessManager.exe'=@('AeroProcessManager')
+    }
+    function Test-OtherOwner($leaf) {
+        foreach ($owner in $owners[$leaf]) {
+            if ($owner -eq $ComponentName) {continue}
+            if ($owner -eq 'AeroPanel') {return $true}
+            $entry=if($owner -eq 'AeroProcessManager'){"$owner.exe"}else{"$owner.dll"}
+            if(Test-Path -LiteralPath (Join-Path $root $entry)){return $true}
+        }
+        return $false
+    }
     if ($Plugin -eq 'Remove' -and !(Test-Path -LiteralPath $live)) { return }
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'display-recovery.bin')) {
         throw 'Restore the display mode before changing the plugin.'
@@ -156,6 +174,9 @@ function Invoke-PluginChange {
         $added = @()
         try {
             foreach ($leaf in $dll,$metadata) {
+                if ($Plugin -eq 'Remove' -and (Test-OtherOwner $leaf)) {
+                    Write-Host "Retaining shared backend: $leaf"; continue
+                }
                 $dest = Join-Path $root $leaf
                 if (Test-Path -LiteralPath $dest) {
                     [IO.File]::Move($dest,(Join-Path $tmp "old-$leaf"))

@@ -10,6 +10,7 @@
 struct Entry{DWORD pid;std::wstring name,path;};
 static std::vector<Entry> rows;
 static HWND win,list,combo,status;static HWND cores[64];
+static bool rulesLoaded=false,uiCreated=false;
 static bool background=false,quitting=false;static HANDLE parentProcess=nullptr;
 static bool watching=false;static DWORD watchedPid=0;static std::wstring targetPath;static DWORD_PTR targetMask=0;static int targetPriority=2;
 static DWORD selected;static HANDLE held;static DWORD oldPriority;static DWORD_PTR oldMask;static std::wstring ini;
@@ -110,8 +111,9 @@ static void tick(){
  HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
  PROCESSENTRY32W e={sizeof(e)};
  if(snap==INVALID_HANDLE_VALUE)return;
+ auto base=targetPath.substr(targetPath.find_last_of(L"\\/")+1);
  if(Process32FirstW(snap,&e))do{
-  if(e.th32ProcessID==GetCurrentProcessId())continue;
+  if(e.th32ProcessID==GetCurrentProcessId()||_wcsicmp(e.szExeFile,base.c_str()))continue;
  HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_SET_INFORMATION|SYNCHRONIZE,FALSE,e.th32ProcessID);
   if(!h)continue;
   if(_wcsicmp(path(h).c_str(),targetPath.c_str())){CloseHandle(h);continue;}
@@ -159,6 +161,7 @@ static void rulesTick(){
  }
 }
 static void loadRules(){
+ if(rulesLoaded){showRules();return;}rulesLoaded=true;
  unsigned n=GetPrivateProfileIntW(L"Rules",L"Count",0,ini.c_str());
  for(unsigned i=0;i<n;i++){auto k=L"Rule"+std::to_wstring(i);wchar_t exe[32768],mask[64];
  GetPrivateProfileStringW(k.c_str(),L"Exe",L"",exe,32768,ini.c_str());GetPrivateProfileStringW(k.c_str(),L"Mask",L"0",mask,64,ini.c_str());
@@ -171,7 +174,9 @@ static HWND control(const wchar_t*c,const wchar_t*t,int id,int x,int y,int w,int
 }
 static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  if(m==WM_CREATE){
- win=h;list=control(L"LISTBOX",L"",10,12,12,305,455,WS_BORDER|WS_VSCROLL|LBS_NOTIFY);
+ win=h;
+ if(background){loadRules();SetTimer(h,1,1000,nullptr);return 0;}
+ uiCreated=true;list=control(L"LISTBOX",L"",10,12,12,305,455,WS_BORDER|WS_VSCROLL|LBS_NOTIFY);
  control(L"BUTTON",L"刷新进程",11,12,477,140,30,0);
  control(L"STATIC",L"",19,333,12,460,40,0);
  combo=control(L"COMBOBOX",L"",12,333,57,250,180,CBS_DROPDOWNLIST);
@@ -192,6 +197,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  control(L"BUTTON",L"新建",34,135,780,100,30,0);control(L"BUTTON",L"添加 / 更新规则",35,245,780,170,30,0);control(L"BUTTON",L"删除所选",36,430,780,130,30,0);
  refresh();topology();loadRules();SetTimer(h,1,1000,nullptr);return 0;
  }
+ if(m==WM_APP+41){if(!uiCreated){background=false;SendMessageW(h,WM_CREATE,0,0);}ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);return 0;}
  if(m==WM_APP+40){quitting=true;PostMessageW(h,WM_CLOSE,0,0);return 0;}
  if(m==WM_TIMER){if(parentProcess&&WaitForSingleObject(parentProcess,0)==WAIT_OBJECT_0){quitting=true;PostMessageW(h,WM_CLOSE,0,0);return 0;}rulesTick();return 0;}
  if(m==WM_COMMAND){
@@ -244,7 +250,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR command,int){
  HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\AeroProcessManagerRules");
  if(GetLastError()==ERROR_ALREADY_EXISTS){
   HWND h=FindWindowW(L"AeroProcessPreview",nullptr);
-  if(h){if(quit)PostMessageW(h,WM_APP+40,0,0);else if(!background){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}}
+  if(h){if(quit)PostMessageW(h,WM_APP+40,0,0);else if(!background)PostMessageW(h,WM_APP+41,0,0);}
   if(mutex)CloseHandle(mutex);return 0;
  }
  if(quit){if(mutex)CloseHandle(mutex);return 0;}

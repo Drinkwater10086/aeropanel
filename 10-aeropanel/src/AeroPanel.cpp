@@ -644,8 +644,43 @@ static bool HasPlugin(int i){
     auto path=std::wstring(folder)+L"\\Plugins\\"+components[i]+(i==4?L".exe":L".dll");
     return GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES;
 }
+static void SyncPluginControls(HWND h,int selected){
+    bool installed=HasPlugin(selected);
+    auto needed=[&](int id){
+        if(!installed)return false;
+        if(id==64)return true;
+        if(id==76)return selected==0||selected==3;
+        if(id==77)return selected==4;
+        if(id==66||id==67||id==68||id==75)return selected==1||selected==2;
+        if(id==69||id==72)return selected==1;
+        if(id==70||id==71||id==73||id==74)return selected==2;
+        return false;
+    };
+    for(int id=64;id<=77;id++){
+        if(id==65)continue;
+        if(HWND c=GetDlgItem(h,id))if(!needed(id))DestroyWindow(c);
+    }
+    auto make=[&](const wchar_t* type,const wchar_t* title,int id,DWORD style){
+        if(needed(id)&&!GetDlgItem(h,id))SettingControl(h,type,title,id,0,0,1,1,style);
+    };
+    make(L"BUTTON",L"卸载插件",64,BS_OWNERDRAW|WS_TABSTOP);
+    make(L"BUTTON",L"配置…",76,BS_OWNERDRAW|WS_TABSTOP);
+    make(L"BUTTON",L"进程管理与规则…",77,BS_OWNERDRAW|WS_TABSTOP);
+    make(L"STATIC",L"",66,0);
+    make(L"BUTTON",L"选择游戏…",67,BS_OWNERDRAW|WS_TABSTOP);
+    make(L"STATIC",L"",68,SS_PATHELLIPSIS|SS_NOPREFIX);
+    for(int n=0;n<3;n++){
+        make(L"BUTTON",tuning::items[n].label,69+n,BS_AUTOCHECKBOX|WS_TABSTOP);
+        make(L"STATIC",L"",72+n,0);
+    }
+    make(L"STATIC",L"勾选即保存，切出游戏后恢复。关闭节流可能增加耗电。\n鼠标选项影响整个桌面。",75,0);
+    for(int id=64;id<=77;id++)if(HWND c=GetDlgItem(h,id))if(settingsFont)SendMessageW(c,WM_SETFONT,(WPARAM)settingsFont,FALSE);
+    tuning::UpdateLabels();
+}
+static void LayoutPicker(HWND h);
 static void RefreshPlugin(HWND h){
     int i=SelectedPlugin(h);
+    SyncPluginControls(h,i);
     const wchar_t* desc[]={L"按游戏切换分辨率和刷新率",L"游戏前台提升 CPU 优先级",L"执行速度节流与指针加速",L"NVIDIA 驱动限帧或 RTSS 四种锁帧模式",L"进程优先级、核心分配和多条路径规则"};
     const wchar_t* help[]={
         L"按 EXE 路径匹配，游戏退出后恢复。可单独设定显示器和备用恢复模式。\n请在桌面模式下更新或卸载，规则保留。",
@@ -666,10 +701,31 @@ static void RefreshPlugin(HWND h){
             }
         }
     }
-    SetDlgItemTextW(h,61,(label+L" · "+desc[i]).c_str());
-    SetDlgItemTextW(h,63,found?L"检查并更新":L"一键下载安装");
+    std::wstring state;
+    if(!found)state=L"尚未安装";
+    else if(i==0)state=switcher?L"已加载 · 按分辨率规则执行":L"加载失败";
+    else if(i==1||i==2){
+        bool enabled=false;for(int n=0;n<3;n++)if((i==1?n==0:n>0)&&tuning::items[n].enabled)enabled=true;
+        state=enabled?L"已启用 · 等待匹配的前台游戏":L"未启用";
+        for(int n=0;n<3;n++)if((i==1?n==0:n>0)&&tuning::items[n].result==1)state=L"正在应用";
+    }else if(i==3)state=L"按需打开设置 · 限帧由驱动或 RTSS 执行";
+    else state=processWorker&&WaitForSingleObject(processWorker,0)==WAIT_TIMEOUT?L"后台监听中":L"尚未启动 · 启用规则后自动监听";
+    SetDlgItemTextW(h,61,(label+L"  |  "+state+L"\n"+desc[i]).c_str());
+    for(int id=66;id<=77;id++)ShowWindow(GetDlgItem(h,id),SW_HIDE);
+    if(settingsSection==2){
+        if(i==1||i==2){
+            for(int id:{66,67,68,75})ShowWindow(GetDlgItem(h,id),SW_SHOW);
+            for(int n=0;n<3;n++)if(i==1?n==0:n>0){ShowWindow(GetDlgItem(h,69+n),SW_SHOW);ShowWindow(GetDlgItem(h,72+n),SW_SHOW);}
+        }
+        if(found&&(i==0||i==3))ShowWindow(GetDlgItem(h,76),SW_SHOW);
+        if(found&&i==4)ShowWindow(GetDlgItem(h,77),SW_SHOW);
+    }
+    SetDlgItemTextW(h,76,i==0?L"配置分辨率规则…":L"配置锁帧…");
+    SetDlgItemTextW(h,66,i==1?L"帧格设置 · 仅在目标游戏前台应用":L"系统优化设置 · 按需勾选");
+    SetDlgItemTextW(h,63,found?L"检查更新":L"下载并安装");
+    
     EnableWindow(GetDlgItem(h,64),found);
-    EnableWindow(GetDlgItem(h,76),HasPlugin(3));
+    EnableWindow(GetDlgItem(h,76),HasPlugin(i==0?0:3));
     EnableWindow(GetDlgItem(h,77),HasPlugin(4));
     for(int n=0;n<3;++n)EnableWindow(GetDlgItem(h,69+n),HasPlugin(n?2:1));
 }
@@ -678,6 +734,7 @@ static void SelectSettingsSection(int section){
     settingsSection=section;
     for(int id=60;id<=77;++id)ShowWindow(GetDlgItem(picker,id),section==2?SW_SHOW:SW_HIDE);
     for(int id=10;id<=53;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
+    if(section==2)RefreshPlugin(picker);
     resolutionui::Show(section==1);
     resolutionui::Status();
     RedrawWindow(picker,NULL,NULL,RDW_INVALIDATE|RDW_ALLCHILDREN);
@@ -727,8 +784,8 @@ static void LayoutPicker(HWND h){
     place(62,px(24),px(150),px(130),px(110));
     place(63,px(170),px(148),px(170),px(32));
     place(64,px(355),px(148),px(120),px(32));
-    place(77,px(24),px(550),px(200),px(32));
-    place(76,width-px(230),px(148),px(206),px(32));
+    place(77,px(24),px(290),px(230),px(34));
+    place(76,px(24),px(290),px(230),px(34));
     place(66,px(24),px(270),width-px(48),px(28));
     place(67,px(24),px(305),px(135),px(30));place(68,px(170),px(309),width-px(194),px(26));
     for(int i=0;i<3;i++){
@@ -833,7 +890,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SettingControl(h,L"BUTTON",L"检查依赖",51,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"检查更新",52,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"硬件监控",80,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
-        SettingControl(h,L"BUTTON",L"分辨率切换",81,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
+        if(SwitcherInstalled())SettingControl(h,L"BUTTON",L"分辨率切换",81,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"关于 / 许可",82,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         c=SettingControl(h,L"BUTTON",L"自启",53,0,0,1,1,BS_AUTOCHECKBOX|WS_TABSTOP);
         SendMessageW(c,BM_SETCHECK,resolution::StartupEnabled(),0);
@@ -849,18 +906,8 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"预览版");
         SendMessageW(c,CB_SETCURSEL,GetPrivateProfileIntW(L"Plugins",L"Preview",0,iniPath)==1,0);
         SettingControl(h,L"BUTTON",installed?L"检查并更新":L"一键下载安装",63,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
-        EnableWindow(SettingControl(h,L"BUTTON",L"卸载插件",64,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP),installed);
+
         SettingControl(h,L"STATIC",L"安装或卸载成功后将重启 AeroPanel，请先保存设置。\n卸载无需联网，已保存的规则会保留。",65,0,0,1,1);
-        SettingControl(h,L"STATIC",L"游戏优化 · 仅选定的游戏在前台时生效",66,0,0,1,1);
-        SettingControl(h,L"BUTTON",L"进程管理与规则…",77,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
-        SettingControl(h,L"BUTTON",L"锁帧设置…",76,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
-        SettingControl(h,L"BUTTON",L"选择游戏…",67,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
-        SettingControl(h,L"STATIC",L"",68,0,0,1,1,SS_PATHELLIPSIS|SS_NOPREFIX);
-        for(int i=0;i<3;i++){
-            SettingControl(h,L"BUTTON",tuning::items[i].label,69+i,0,0,1,1,BS_AUTOCHECKBOX|WS_TABSTOP);
-            SettingControl(h,L"STATIC",L"",72+i,0,0,1,1);
-        }
-        SettingControl(h,L"STATIC",L"勾选即保存，切出游戏后恢复。关闭节流可能增加耗电。\n鼠标选项影响整个桌面，使用原始输入的游戏可能无变化。",75,0,0,1,1);
         tuning::UpdateLabels();RefreshPlugin(h);
         resolutionui::Create(h);
 #ifdef AERO_EMBED_TEST_ENGINE
@@ -876,7 +923,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             LayoutPicker(h);
         }else if(w==1&&!settingsDragging){
             if(settingsSection==0)SetWindowTextW(GetDlgItem(h,46),FrameSettingsStatus().c_str());
-            else resolutionui::Status();
+            else if(settingsSection==1)resolutionui::Status();
         }
         return 0;
     }
@@ -908,12 +955,13 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         return 0;
     }
     if(m==WM_COMMAND){int id=LOWORD(w);
-        if(id==60&&HIWORD(w)==CBN_SELCHANGE){RefreshPlugin(h);return 0;}
+        if(id==60&&HIWORD(w)==CBN_SELCHANGE){RefreshPlugin(h);LayoutPicker(h);return 0;}
         if(id==77){
             auto file=std::wstring(folder)+L"\\Plugins\\AeroProcessManager.exe";
             if((INT_PTR)ShellExecuteW(h,L"open",file.c_str(),nullptr,folder,SW_SHOW)<=32)MessageBoxW(h,L"无法启动进程管理插件",L"AeroPanel",MB_ICONWARNING);
             return 0;
         }
+        if(id==76&&SelectedPlugin(h)==0){SelectSettingsSection(1);return 0;}
         if(id==76){
             auto file=std::wstring(folder)+L"\\Plugins\\AeroFrameLimiter.dll";
             HMODULE dll=LoadLibraryExW(file.c_str(),nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -923,7 +971,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             if(dll)FreeLibrary(dll);
             return 0;
         }
-        if(id==67||(id>=69&&id<=71)){tuning::Command(h,id);return 0;}
+        if(id==67||(id>=69&&id<=71)){tuning::Command(h,id);RefreshPlugin(h);return 0;}
         if(id==84){SelectSettingsSection(2);return 0;}
         if(id==53){
             bool on=IsDlgButtonChecked(h,53)==BST_CHECKED;
@@ -968,7 +1016,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.1.2\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.2.0\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -1177,7 +1225,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
     if(wcsstr(command,L"--smoke"))quitAt=GetTickCount64()+30000;
     const wchar_t* targetArg=wcsstr(command,L"--fps-pid=");
     if(targetArg){fpsTarget=wcstoul(targetArg+10,NULL,10);fixedFpsTarget=fpsTarget!=0;fpsTargetName=L"指定测试进程";}
-    SetProcessDPIAware();LoadSettings();resolution::Init();tuning::Load();
+    SetProcessDPIAware();LoadSettings();if(wcsstr(command,L"--plugins"))settingsSection=2;resolution::Init();tuning::Load();
     if(wcsstr(command,L"--api-admin")){apiAdmin=true;WritePrivateProfileStringW(L"Capture",L"APIAdmin",L"1",iniPath);}
     if(wcsstr(command,L"--enable-startup")){bool ok=resolution::SetStartup(true);CloseHandle(mutex);return ok?0:6;}
     fontHandle=CreateFontW(-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei UI");
@@ -1235,3 +1283,4 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
             (unsigned long)updateCount,(unsigned)sensors.size(),totalFrames,memory.WorkingSetSize/1048576.0,memory.PrivateUsage/1048576.0);Log(stats);}
     ReleaseLayer();if(osdFont)DeleteObject(osdFont);if(graphValueFont)DeleteObject(graphValueFont);DeleteObject(fontHandle);DeleteObject(settingsBrush);if(trayIcon)DestroyIcon(trayIcon);CloseHandle(mutex);return result==-1?3:checkExit;
 }
+
