@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <map>
 struct Entry{DWORD pid;std::wstring name,path;};
 static std::vector<Entry> rows;
 static HWND win,list,combo,status;static HWND cores[64];
@@ -103,29 +104,59 @@ static bool apply(bool save){
  note(save?L"已应用并保存。再次选择进程后可点“加载规则”。":L"已应用并回读验证。退出时恢复原值。");return true;
 }
 
-static void tick(){
+static const wchar_t* exeName(const std::wstring& exe){
+ return exe.c_str()+(exe.find_last_of(L"\\/")+1);
+}
+struct ExeNameLess{
+ using is_transparent=void;
+ bool operator()(const std::wstring& a,const std::wstring& b)const{return _wcsicmp(a.c_str(),b.c_str())<0;}
+ bool operator()(const std::wstring& a,const wchar_t* b)const{return _wcsicmp(a.c_str(),b)<0;}
+ bool operator()(const wchar_t* a,const std::wstring& b)const{return _wcsicmp(a,b.c_str())<0;}
+};
+class RuleScan{
+ std::map<std::wstring,std::vector<DWORD>,ExeNameLess> byName;
+ bool scanned=false;
+ void scan(){
+  if(scanned)return;
+  scanned=true;
+  HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+  if(snap==INVALID_HANDLE_VALUE)return; // Retry on the next timer tick.
+  PROCESSENTRY32W entry={sizeof(entry)};
+  const DWORD self=GetCurrentProcessId();
+  if(Process32FirstW(snap,&entry))do{
+   if(entry.th32ProcessID==self)continue;
+   auto it=byName.find(entry.szExeFile);
+   if(it!=byName.end())it->second.push_back(entry.th32ProcessID);
+  }while(Process32NextW(snap,&entry));
+  CloseHandle(snap);
+ }
+public:
+ void add(const std::wstring& exe){byName.try_emplace(exeName(exe));}
+ const std::vector<DWORD>& candidates(const std::wstring& exe){
+  static const std::vector<DWORD> none;
+  auto it=byName.find(exeName(exe));
+  if(it==byName.end())return none;
+  scan(); // Do not enumerate when all enabled rules still hold live targets.
+  return it->second;
+ }
+};
+static void tick(RuleScan& scan){
  if(!watching||targetPath.empty())return;
  if(held&&watchedPid&&WaitForSingleObject(held,0)==WAIT_TIMEOUT)return;
  if(held){restore();if(held)return;}
  watchedPid=0;
- HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
- PROCESSENTRY32W e={sizeof(e)};
- if(snap==INVALID_HANDLE_VALUE)return;
- auto base=targetPath.substr(targetPath.find_last_of(L"\\/")+1);
- if(Process32FirstW(snap,&e))do{
-  if(e.th32ProcessID==GetCurrentProcessId()||_wcsicmp(e.szExeFile,base.c_str()))continue;
- HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_SET_INFORMATION|SYNCHRONIZE,FALSE,e.th32ProcessID);
+ for(DWORD pid:scan.candidates(targetPath)){
+  HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_SET_INFORMATION|SYNCHRONIZE,FALSE,pid);
   if(!h)continue;
   if(_wcsicmp(path(h).c_str(),targetPath.c_str())){CloseHandle(h);continue;}
   DWORD_PTR a,b;DWORD original=GetPriorityClass(h);
   if(!original||!GetProcessAffinityMask(h,&a,&b)||!targetMask||(targetMask&~b)||GetActiveProcessorGroupCount()>1){CloseHandle(h);note(L"规则与 CPU 不兼容，未应用。");break;}
   if(SetProcessAffinityMask(h,targetMask)){
-   if(SetPriorityClass(h,levels[targetPriority])){held=h;oldMask=a;oldPriority=original;watchedPid=e.th32ProcessID;note(L"监听已应用 PID "+std::to_wstring(watchedPid));break;}
+   if(SetPriorityClass(h,levels[targetPriority])){held=h;oldMask=a;oldPriority=original;watchedPid=pid;note(L"监听已应用 PID "+std::to_wstring(watchedPid));break;}
    SetProcessAffinityMask(h,a);
   }
   CloseHandle(h);note(L"目标拒绝设置，将在下一轮重试。");break;
- }while(Process32NextW(snap,&e));
- CloseHandle(snap);
+ }
 }
 
 struct Rule{std::wstring exe;DWORD_PTR mask;int priority;bool enabled;HANDLE handle=nullptr;DWORD originalPriority=0;DWORD_PTR originalMask=0;DWORD pid=0;};
@@ -153,10 +184,12 @@ static void ruleRestore(Rule&r){
 }
 static void rulesTick(){
  if(held)return;
+ RuleScan scan;
+ for(const auto& r:rules)if(r.enabled)scan.add(r.exe);
  for(auto&r:rules){
  if(!r.enabled)continue;
  held=r.handle;oldPriority=r.originalPriority;oldMask=r.originalMask;watchedPid=r.pid;
- watching=true;targetPath=r.exe;targetMask=r.mask;targetPriority=r.priority;tick();
+ watching=true;targetPath=r.exe;targetMask=r.mask;targetPriority=r.priority;tick(scan);
  r.handle=held;r.originalPriority=oldPriority;r.originalMask=oldMask;r.pid=watchedPid;held=nullptr;
  }
 }
@@ -227,7 +260,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  wchar_t v[64];GetPrivateProfileStringW(e->path.c_str(),L"Mask",L"0",v,64,ini.c_str());
  targetMask=_wcstoui64(v,nullptr,10);targetPriority=GetPrivateProfileIntW(e->path.c_str(),L"Priority",2,ini.c_str());
  if(!targetMask||targetPriority<0||targetPriority>4){note(L"请先保存非实时优先级的核心分配规则。");break;}
- targetPath=e->path;watching=true;watchedPid=0;tick();break;}
+ targetPath=e->path;watching=true;watchedPid=0;RuleScan scan;scan.add(targetPath);tick(scan);break;}
  case 21:watching=false;watchedPid=0;restore();note(L"监听已停止。");break;
  case 13:for(auto c:cores)if(IsWindowEnabled(c))SendMessageW(c,BM_SETCHECK,BST_CHECKED,0);break;
  case 14:watching=false;apply(false);break;case 15:apply(true);break;case 16:restore();break;

@@ -53,6 +53,11 @@ try {
     if ($Tests) {
         & $output
         if ($LASTEXITCODE -ne 0) { throw "Tests failed: $LASTEXITCODE" }
+        $managerTests = Join-Path $build 'ProcessManagerTests.exe'
+        & $compiler c++ (Join-Path $PSScriptRoot 'tests\ProcessManagerTests.cpp') -o $managerTests -target x86_64-windows-gnu -std=c++17 -Os -s -municode -luser32 -ladvapi32 -lcomdlg32
+        if ($LASTEXITCODE -ne 0) { throw "Process manager tests build failed: $LASTEXITCODE" }
+        & $managerTests
+        if ($LASTEXITCODE -ne 0) { throw "Process manager tests failed: $LASTEXITCODE" }
     }
     Write-Output "Built: $output"
 } finally {
