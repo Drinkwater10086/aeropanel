@@ -1,3 +1,9 @@
+AeroPanel 4.2.1 / AeroProcessManager 1.1.1 稳定版
+
+进程管理器每轮检查最多枚举一次进程，供尚未匹配的启用规则共用；没有待匹配规则时不枚举。检查间隔、完整路径校验和退出恢复行为不变。
+Windows 193 项主回归和新增进程管理器回归通过。五条规则均等待目标时，独立 30 秒对照中进程管理器 CPU 时间从 15.104 降到 2.604 ms/s；单条规则未见明显变化。结果不代表整机或游戏性能收益。
+已安装的进程管理器随主程序安装包升级，也可独立更新；其他插件版本不变。
+
 AeroPanel 4.2.0 / AeroProcessManager 1.1.0 稳定版
 
 保留插件测试版布局。配置控件按安装状态和所选插件创建，切换后销毁旧控件，未安装插件只显示目录介绍和安装入口。卸载按文件归属清理，保留主程序共用后端和用户规则。
@@ -22,7 +28,7 @@ Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平�
 
 | 版本 | 下载 | 适用场景 |
 | --- | --- | --- |
-| 4.1.1 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.2.0/AeroPanel-v4.2.0-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.2.0) | 中文安装向导、插件管理、原目录升级 |
+| 4.2.1 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.2.1/AeroPanel-v4.2.1-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.2.1) | 中文安装向导、插件管理、原目录升级 |
 | 3.0.23 历史版 | [便携版 ZIP](https://github.com/Drinkwater10086/aeropanel/releases/download/v3.0.23/AeroPanel-v3.0.23-win-x64.zip) | 继续使用内置分辨率切换的 3.x |
 | 分辨率插件 1.0.2 | [插件说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) | 用于 4.x，可在主程序内安装 |
 
