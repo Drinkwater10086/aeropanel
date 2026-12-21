@@ -59,7 +59,7 @@ Source: "{#RuntimeRoot}\runtime\board-voltage\*MonoPosixHelper.dll"; DestDir: "{
 Source: ".build\Plugins\AeroResolutionSwitcher.dll"; DestDir: "{app}\Plugins"; Flags: ignoreversion onlyifdoesntexist; Check: InstallSwitcher
 Source: ".build\Plugins\plugin.json"; DestDir: "{app}\Plugins"; Flags: ignoreversion onlyifdoesntexist; Check: InstallSwitcher
 Source: ".build\Plugins\AeroProcessManager.exe"; DestDir: "{app}\Plugins"; Flags: ignoreversion; Check: HasProcessManager
-Source: ".build\AeroProcessManager-v1.1.1\plugin.json"; DestDir: "{app}\Plugins"; DestName: "AeroProcessManager.json"; Flags: ignoreversion; Check: HasProcessManager
+Source: ".build\AeroProcessManager-v1.1.2\plugin.json"; DestDir: "{app}\Plugins"; DestName: "AeroProcessManager.json"; Flags: ignoreversion; Check: HasProcessManager
 
 
 #ifndef Smoke

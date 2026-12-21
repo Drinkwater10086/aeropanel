@@ -626,6 +626,20 @@ static void ProcessWorkerTick(){
  if(processWorker){if(WaitForSingleObject(processWorker,0)==WAIT_TIMEOUT)return;CloseHandle(processWorker);processWorker=nullptr;}
  auto exe=std::wstring(folder)+L"\\Plugins\\AeroProcessManager.exe";
  if(GetFileAttributesW(exe.c_str())==INVALID_FILE_ATTRIBUTES)return;
+ HWND existing=FindWindowW(L"AeroProcessPreview",nullptr);
+ if(existing){
+  DWORD pid=0;GetWindowThreadProcessId(existing,&pid);
+  HANDLE h=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+  if(h){
+   wchar_t actual[32768];DWORD length=32768;
+   if(QueryFullProcessImageNameW(h,0,actual,&length)&&!_wcsicmp(actual,exe.c_str())&&
+      PostMessageW(existing,WM_APP+42,GetCurrentProcessId(),0)){
+    processWorker=h;Log(L"Process manager existing listener adopted.");return;
+   }
+   CloseHandle(h);
+  }
+  return;
+ }
  auto config=std::wstring(folder)+L"\\Plugins\\ProcessRules.ini";
  unsigned n=GetPrivateProfileIntW(L"Rules",L"Count",0,config.c_str());bool enabled=false;
  for(unsigned i=0;i<n&&!enabled;i++){auto k=L"Rule"+std::to_wstring(i);enabled=GetPrivateProfileIntW(k.c_str(),L"Enabled",0,config.c_str())!=0;}
@@ -1016,7 +1030,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.2.1\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.2.2\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -1283,4 +1297,5 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
             (unsigned long)updateCount,(unsigned)sensors.size(),totalFrames,memory.WorkingSetSize/1048576.0,memory.PrivateUsage/1048576.0);Log(stats);}
     ReleaseLayer();if(osdFont)DeleteObject(osdFont);if(graphValueFont)DeleteObject(graphValueFont);DeleteObject(fontHandle);DeleteObject(settingsBrush);if(trayIcon)DestroyIcon(trayIcon);CloseHandle(mutex);return result==-1?3:checkExit;
 }
+
 

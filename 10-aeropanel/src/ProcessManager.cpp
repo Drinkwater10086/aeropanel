@@ -23,7 +23,7 @@ static void restore(){
  bool alive=WaitForSingleObject(held,0)==WAIT_TIMEOUT,ok=true;
  if(alive){
   DWORD_PTR a,b;
-  if(GetProcessAffinityMask(held,&a,&b)&&!SetProcessAffinityMask(held,oldMask))ok=false;
+  if(!GetProcessAffinityMask(held,&a,&b)||!SetProcessAffinityMask(held,oldMask))ok=false;
   if(!SetPriorityClass(held,oldPriority))ok=false;
  }
  if(ok){CloseHandle(held);held=nullptr;note(L"原优先级和核心分配已恢复。");}
@@ -80,6 +80,9 @@ static void read(){
  for(int i=0;i<64;i++){EnableWindow(cores[i],(b&(DWORD_PTR(1)<<i))!=0);SendMessageW(cores[i],BM_SETCHECK,(a&(DWORD_PTR(1)<<i))?BST_CHECKED:BST_UNCHECKED,0);}
  e->path=path(h);CloseHandle(h);note(e->path.empty()?L"无法读取路径":e->path);
 }
+static void takeRuleOwnership(DWORD pid);
+static bool saveManual(const std::wstring& exe,DWORD_PTR mask,int priority);
+static DWORD excludedManualPid=0;
 static bool apply(bool save){
  auto e=pick();if(!e)return false;
  int index=(int)SendMessageW(combo,CB_GETCURSEL,0,0);if(index<0)return false;
@@ -88,8 +91,10 @@ static bool apply(bool save){
  if(index==5&&MessageBoxW(win,L"实时优先级可能使鼠标、音频和系统任务无法及时运行。确定应用？",L"实时优先级",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
  if(GetActiveProcessorGroupCount()>1){note(L"该预览版暂不修改多处理器组系统。");return false;}
  if(held&&GetProcessId(held)!=e->pid){restore();if(held)return false;}
+ if(!held)takeRuleOwnership(e->pid);
  HANDLE h=held?held:OpenProcess(PROCESS_SET_INFORMATION|PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,e->pid);
  if(!h){note(L"打开失败，错误 "+std::to_wstring(GetLastError()));return false;}
+ if(!e->path.empty()&&_wcsicmp(path(h).c_str(),e->path.c_str())){if(h!=held)CloseHandle(h);note(L"目标进程已变化，请刷新列表。");return false;}
  DWORD_PTR before,system;DWORD priority=GetPriorityClass(h);
  if(!priority||!GetProcessAffinityMask(h,&before,&system)){if(h!=held)CloseHandle(h);note(L"读取原值失败。");return false;}
  if(!SetProcessAffinityMask(h,mask)){if(h!=held)CloseHandle(h);note(L"核心分配失败，错误 "+std::to_wstring(GetLastError()));return false;}
@@ -97,9 +102,8 @@ static bool apply(bool save){
  if(!held){held=h;oldMask=before;oldPriority=priority;}
  DWORD_PTR actual,unused;GetProcessAffinityMask(h,&actual,&unused);
  if(actual!=mask||GetPriorityClass(h)!=levels[index]){restore();note(L"回读不符，已尝试恢复。");return false;}
- if(save&&!e->path.empty()){
-  WritePrivateProfileStringW(e->path.c_str(),L"Mask",std::to_wstring(mask).c_str(),ini.c_str());
-  WritePrivateProfileStringW(e->path.c_str(),L"Priority",std::to_wstring(index).c_str(),ini.c_str());
+ if(save&&!e->path.empty()&&!saveManual(e->path,mask,index)){
+  note(L"当前设置已应用，但保存失败，错误 "+std::to_wstring(GetLastError())+L"。退出时仍会恢复原值。");return false;
  }
  note(save?L"已应用并保存。再次选择进程后可点“加载规则”。":L"已应用并回读验证。退出时恢复原值。");return true;
 }
@@ -146,6 +150,7 @@ static void tick(RuleScan& scan){
  if(held){restore();if(held)return;}
  watchedPid=0;
  for(DWORD pid:scan.candidates(targetPath)){
+  if(pid==excludedManualPid)continue;
   HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_SET_INFORMATION|SYNCHRONIZE,FALSE,pid);
   if(!h)continue;
   if(_wcsicmp(path(h).c_str(),targetPath.c_str())){CloseHandle(h);continue;}
@@ -168,14 +173,39 @@ static void showRules(){
  SendMessageW(ruleList,LB_ADDSTRING,0,(LPARAM)text.c_str());
  }
 }
-static void saveRules(){
- WritePrivateProfileStringW(L"Rules",L"Count",std::to_wstring(rules.size()).c_str(),ini.c_str());
+template<class Writer> static bool commitSettings(Writer write){
+ static unsigned counter=0;
+ auto temp=ini+L".tmp-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(++counter);
+ if(GetFileAttributesW(ini.c_str())!=INVALID_FILE_ATTRIBUTES&&!CopyFileW(ini.c_str(),temp.c_str(),TRUE))return false;
+ bool written=write(temp);
+ if(written)WritePrivateProfileStringW(nullptr,nullptr,nullptr,temp.c_str());
+ if(!written||!MoveFileExW(temp.c_str(),ini.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
+  DWORD error=GetLastError();SetFileAttributesW(temp.c_str(),FILE_ATTRIBUTE_NORMAL);DeleteFileW(temp.c_str());SetLastError(error);return false;
+ }
+ return true;
+}
+static bool saveManual(const std::wstring& exe,DWORD_PTR mask,int priority){
+ return commitSettings([&](const std::wstring& f){
+  return WritePrivateProfileStringW(exe.c_str(),L"Mask",std::to_wstring(mask).c_str(),f.c_str())&&
+         WritePrivateProfileStringW(exe.c_str(),L"Priority",std::to_wstring(priority).c_str(),f.c_str());
+ });
+}
+static bool saveRules(){
+ bool ok=commitSettings([&](const std::wstring& f){
+ if(!WritePrivateProfileStringW(L"Rules",L"Count",std::to_wstring(rules.size()).c_str(),f.c_str()))return false;
  for(size_t i=0;i<rules.size();i++){auto key=L"Rule"+std::to_wstring(i);auto&r=rules[i];
- WritePrivateProfileStringW(key.c_str(),L"Exe",r.exe.c_str(),ini.c_str());
- WritePrivateProfileStringW(key.c_str(),L"Mask",std::to_wstring(r.mask).c_str(),ini.c_str());
- WritePrivateProfileStringW(key.c_str(),L"Priority",std::to_wstring(r.priority).c_str(),ini.c_str());
- WritePrivateProfileStringW(key.c_str(),L"Enabled",r.enabled?L"1":L"0",ini.c_str());
- }showRules();
+ if(!WritePrivateProfileStringW(key.c_str(),L"Exe",r.exe.c_str(),f.c_str())||
+ !WritePrivateProfileStringW(key.c_str(),L"Mask",std::to_wstring(r.mask).c_str(),f.c_str())||
+ !WritePrivateProfileStringW(key.c_str(),L"Priority",std::to_wstring(r.priority).c_str(),f.c_str())||
+ !WritePrivateProfileStringW(key.c_str(),L"Enabled",r.enabled?L"1":L"0",f.c_str()))return false;
+ }return true;
+ });
+ showRules();return ok;
+}
+static void takeRuleOwnership(DWORD pid){
+ for(auto&r:rules)if(r.handle&&GetProcessId(r.handle)==pid){
+  held=r.handle;oldPriority=r.originalPriority;oldMask=r.originalMask;r.handle=nullptr;r.pid=0;return;
+ }
 }
 static void ruleRestore(Rule&r){
  HANDLE manual=held;DWORD p=oldPriority;DWORD_PTR m=oldMask;
@@ -183,15 +213,19 @@ static void ruleRestore(Rule&r){
  held=manual;oldPriority=p;oldMask=m;
 }
 static void rulesTick(){
- if(held)return;
+ if(held&&WaitForSingleObject(held,0)==WAIT_OBJECT_0)restore();
+ HANDLE manual=held;DWORD manualPriority=oldPriority;DWORD_PTR manualMask=oldMask;
+ excludedManualPid=manual?GetProcessId(manual):0;
  RuleScan scan;
  for(const auto& r:rules)if(r.enabled)scan.add(r.exe);
+ auto manualPath=manual?path(manual):std::wstring();
  for(auto&r:rules){
- if(!r.enabled)continue;
+ if(!r.enabled||(!manualPath.empty()&&!_wcsicmp(manualPath.c_str(),r.exe.c_str())))continue;
  held=r.handle;oldPriority=r.originalPriority;oldMask=r.originalMask;watchedPid=r.pid;
  watching=true;targetPath=r.exe;targetMask=r.mask;targetPriority=r.priority;tick(scan);
  r.handle=held;r.originalPriority=oldPriority;r.originalMask=oldMask;r.pid=watchedPid;held=nullptr;
  }
+ held=manual;oldPriority=manualPriority;oldMask=manualMask;excludedManualPid=0;
 }
 static void loadRules(){
  if(rulesLoaded){showRules();return;}rulesLoaded=true;
@@ -204,6 +238,14 @@ static void loadRules(){
 }
 static HWND control(const wchar_t*c,const wchar_t*t,int id,int x,int y,int w,int h,DWORD style){
  return CreateWindowW(c,t,WS_CHILD|WS_VISIBLE|style,x,y,w,h,win,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);
+}
+static bool adoptParent(DWORD pid){
+ HANDLE h=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+ if(!h)return false;
+ wchar_t own[32768];GetModuleFileNameW(nullptr,own,32768);
+ std::wstring root=own;root=root.substr(0,root.find_last_of(L"\\/"));root=root.substr(0,root.find_last_of(L"\\/"))+L"\\AeroPanel.exe";
+ if(_wcsicmp(path(h).c_str(),root.c_str())||WaitForSingleObject(h,0)!=WAIT_TIMEOUT){CloseHandle(h);return false;}
+ if(parentProcess)CloseHandle(parentProcess);parentProcess=h;return true;
 }
 static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  if(m==WM_CREATE){
@@ -230,6 +272,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  control(L"BUTTON",L"新建",34,135,780,100,30,0);control(L"BUTTON",L"添加 / 更新规则",35,245,780,170,30,0);control(L"BUTTON",L"删除所选",36,430,780,130,30,0);
  refresh();topology();loadRules();SetTimer(h,1,1000,nullptr);return 0;
  }
+ if(m==WM_APP+42){return adoptParent((DWORD)w)?1:0;}
  if(m==WM_APP+41){if(!uiCreated){background=false;SendMessageW(h,WM_CREATE,0,0);}ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);return 0;}
  if(m==WM_APP+40){quitting=true;PostMessageW(h,WM_CLOSE,0,0);return 0;}
  if(m==WM_TIMER){if(parentProcess&&WaitForSingleObject(parentProcess,0)==WAIT_OBJECT_0){quitting=true;PostMessageW(h,WM_CLOSE,0,0);return 0;}rulesTick();return 0;}
@@ -248,9 +291,11 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  bool duplicate=false;for(int j=0;j<(int)rules.size();j++)if(j!=editing&&!_wcsicmp(exe,rules[j].exe.c_str()))duplicate=true;
  if(duplicate){note(L"相同路径已有规则，请选中编辑。");break;}
  Rule r={exe,mask,p,SendMessageW(enabledBox,BM_GETCHECK,0,0)==BST_CHECKED};
- if(editing>=0){ruleRestore(rules[editing]);if(rules[editing].handle)break;rules[editing]=r;}else{rules.push_back(r);editing=(int)rules.size()-1;}
- saveRules();note(L"规则已保存，启用项自动监听完整 EXE 路径。");break;}
- case 36:if(editing>=0&&editing<(int)rules.size()){ruleRestore(rules[editing]);if(rules[editing].handle)break;rules.erase(rules.begin()+editing);editing=-1;saveRules();}break;
+ auto backup=rules;
+ if(editing>=0){ruleRestore(rules[editing]);if(rules[editing].handle)break;backup[editing]=rules[editing];rules[editing]=r;}else{rules.push_back(r);editing=(int)rules.size()-1;}
+ if(!saveRules()){DWORD error=GetLastError();rules=backup;editing=-1;showRules();note(L"保存失败，已撤销规则修改。错误 "+std::to_wstring(error));break;}
+ note(L"规则已保存，启用项自动监听完整 EXE 路径。");break;}
+ case 36:if(editing>=0&&editing<(int)rules.size()){ruleRestore(rules[editing]);if(rules[editing].handle)break;auto backup=rules;rules.erase(rules.begin()+editing);editing=-1;if(!saveRules()){DWORD error=GetLastError();rules=backup;showRules();note(L"删除规则保存失败，已撤销。错误 "+std::to_wstring(error));}}break;
 
  case 10:if(HIWORD(w)==LBN_SELCHANGE)read();break;
  case 11:refresh();topology();break;
@@ -280,16 +325,18 @@ extern "C" __declspec(dllexport) int ShowProcessManager(){
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR command,int){
  background=wcsstr(command,L"--background")!=nullptr;
  bool quit=wcsstr(command,L"--quit")!=nullptr;
+ auto parentArg=wcsstr(command,L"--parent=");DWORD parentId=parentArg?wcstoul(parentArg+9,nullptr,10):0;
  HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\AeroProcessManagerRules");
  if(GetLastError()==ERROR_ALREADY_EXISTS){
   HWND h=FindWindowW(L"AeroProcessPreview",nullptr);
+  if(h&&parentId)PostMessageW(h,WM_APP+42,parentId,0);
   if(h){if(quit)PostMessageW(h,WM_APP+40,0,0);else if(!background)PostMessageW(h,WM_APP+41,0,0);}
   if(mutex)CloseHandle(mutex);return 0;
  }
  if(quit){if(mutex)CloseHandle(mutex);return 0;}
- auto arg=wcsstr(command,L"--parent=");
- if(arg){DWORD id=wcstoul(arg+9,nullptr,10);parentProcess=OpenProcess(SYNCHRONIZE,FALSE,id);if(!parentProcess){CloseHandle(mutex);return 3;}}
+ if(parentId&&!adoptParent(parentId)){CloseHandle(mutex);return 3;}
  int rc=ShowProcessManager();if(parentProcess)CloseHandle(parentProcess);if(mutex)CloseHandle(mutex);return rc;
 }
 #endif
+
 
