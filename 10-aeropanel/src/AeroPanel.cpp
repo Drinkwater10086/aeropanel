@@ -105,8 +105,8 @@ static bool SensorSelected(const std::wstring& key,bool fallback){
     return selected;
 }
 static void PublishSensors(std::vector<Sensor>& next){
-    const wchar_t* names[]={L"Framerate",L"Frametime",L"Minimum FPS",L"Average FPS",L"Maximum FPS",L"1% low FPS",L"0.1% low FPS"};
-    double frameInterval=NAN;
+    const wchar_t* names[]={L"Framerate",L"Display Frametime",L"Minimum FPS",L"Average FPS",L"Maximum FPS",L"1% low FPS",L"0.1% low FPS"};
+
     for(DWORD id=0x50;id<=0x56;++id){
         bool found=false;for(const auto& sensor:next)if(sensor.source==id){found=true;break;}
         if(found)continue;
@@ -116,11 +116,7 @@ static void PublishSensors(std::vector<Sensor>& next){
         sensor.selected=SensorSelected(sensor.key,id==0x50||id==0x51||id==0x55);
         sensor.value=NAN;
         if(sensor.selected){
-            if(id==0x50||id==0x51){
-                if(isnan(frameInterval))frameInterval=FrameValue(0x51);
-                const double value=id==0x50&&isfinite(frameInterval)?1000.0/frameInterval:frameInterval;
-                sensor.value=(float)value;
-            }else sensor.value=(float)FrameValue(id);
+            sensor.value=(float)FrameValue(id);
         }
         sensor.valid=isfinite(sensor.value);next.push_back(std::move(sensor));
     }
@@ -382,7 +378,7 @@ static void PaintCompact(HDC dc,RECT rect) {
     if(!statusText.empty()){OutlinedText(dc,0,y,statusText,RGB(255,145,0));y+=line;}
     if(groups.empty()&&statusText.empty()&&!drawGraphs)OutlinedText(dc,0,y,L"托盘右键 → 选择传感器",RGB(255,145,0));
     if(drawGraphs)for(const Sensor& s:sensors)if(s.selected&&hasGraph(s)&&y+line+42<rect.bottom){
-        std::wstring graphTitle=s.source==0x50?L"Framerate":s.source==0x51?L"Frametime":s.name;
+        std::wstring graphTitle=s.source==0x50?L"Framerate":s.source==0x51?L"Display Frametime":s.name;
         if(s.source==0x50){auto api=FrameApiLabel();if(api!=L"FPS")graphTitle+=L" · "+api;}
         OutlinedText(dc,0,y,graphTitle,RGB(195,125,150));
         y+=line;
@@ -1030,7 +1026,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.2.2\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.2.3-preview.1\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}

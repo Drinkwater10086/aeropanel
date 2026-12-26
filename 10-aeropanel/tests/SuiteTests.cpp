@@ -270,7 +270,7 @@ static void FrameTests(){
     frameTimes.clear();streams.clear();activeStream={};totalFrames=0;pidColumn=msColumn=appColumn=chainColumn=-1;
     ParseFrameLine("Application,ProcessID,SwapChainAddress,Runtime,msBetweenPresents");
     ParseFrameLine("game.exe,42,0,Other,2.5");configuredTarget=42;SelectFrameStream();
-    Check(fabs(FrameValue(0x50)-400)<1e-9&&fabs(FrameValue(0x51)-2.5)<1e-9,"kernel_fallback_present_fps_and_frametime");
+    Check(fabs(FrameValue(0x50)-400)<1e-9&&!isfinite(FrameValue(0x51)),"kernel_fallback_fps_without_display_timing");
     ParseFrameLine("game.exe,42,0,Other,0");ParseFrameLine("game.exe,42,0,Other,nan");
     Check(frameTimes.size()==1,"invalid_frame_intervals_ignored");lastFrameTick=GetTickCount64()-3000;
     Check(!isfinite(FrameValue(0x50)),"stale_fps_not_reused");fpsProcess=NULL;configuredTarget=0;
@@ -279,9 +279,9 @@ static void FrameTests(){
     auto& background=streams[{42,"background"}];background.name=L"game.exe";background.last=GetTickCount64();background.recent.push_back({5.0,background.last});
     foregroundName=L"explorer.exe";SelectFrameStream();
     Check(!isfinite(FrameValue(0x51)),"desktop_foreground_does_not_reuse_background_game_fps");
-    auto& desktop=streams[{43,"compositor"}];desktop.name=L"dwm.exe";desktop.last=GetTickCount64();desktop.recent.push_back({8.0,desktop.last});
+    auto& desktop=streams[{43,"compositor"}];desktop.name=L"dwm.exe";desktop.last=GetTickCount64();desktop.recent.push_back({8.0,desktop.last,12.0f});
     SelectFrameStream();
-    Check(FrameValue(0x50)==125.0&&FrameValue(0x51)==8.0,"desktop_uses_measured_compositor_frames");
+    Check(FrameValue(0x50)==125.0&&FrameValue(0x51)==12.0,"desktop_uses_measured_compositor_frames");
     pidColumn=1;
     foregroundName.clear();streams.clear();
     configuredTarget=42;SelectFrameStream();Check(!isfinite(FrameValue(0x50)),"pinned_target_never_uses_desktop_fallback");configuredTarget=0;

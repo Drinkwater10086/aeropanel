@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <tlhelp32.h>
 #include <evntrace.h>
 #include <string_view>
@@ -9,6 +9,7 @@ static DWORD fpsTarget=0,lastForeground=0,configuredTarget=0;
 static bool fixedFpsTarget=false,captureEnabled=true;
 static std::wstring fpsTargetName,foregroundName;
 static std::string csvPending,errorPending,lastCaptureError;
+static int displayColumn=-1,droppedColumn=-1;
 static int pidColumn=-1,msColumn=-1,appColumn=-1,chainColumn=-1,runtimeColumn=-1;
 static std::deque<double> frameTimes;
 static double totalMs=0;
@@ -16,7 +17,7 @@ static unsigned long long totalFrames=0;
 static ULONGLONG lastFrameTick=0,captureStarted=0;
 static bool captureSilenceLogged=false, presentSessionPending=false;
 static std::wstring fpsStatus=L"FPS：正在启动采集";
-struct RecentFrame{double ms;ULONGLONG tick;};
+struct RecentFrame{double ms;ULONGLONG tick;float displayMs=0;};
 struct FrameStream{std::wstring name,runtime;std::deque<RecentFrame> recent;ULONGLONG last=0;};
 using FrameKey=std::pair<DWORD,std::string>;
 static std::map<FrameKey,FrameStream> streams;
@@ -29,13 +30,13 @@ static std::vector<std::string> CsvRow(std::string_view line){
         else if(c==','&&!quoted){fields.push_back(cell);cell.clear();}else if(c!='\r')cell+=c;
     }fields.push_back(cell);return fields;
 }
-// Keep only the five columns the overlay uses, including quoted CSV cells.
-static bool ReadFrameColumns(std::string_view line,const int (&wanted)[5],std::string (&values)[5]){
-    const int last=*std::max_element(wanted,wanted+5);
+// Keep only the columns the overlay uses, including quoted CSV cells.
+static bool ReadFrameColumns(std::string_view line,const int (&wanted)[7],std::string (&values)[7]){
+    const int last=*std::max_element(wanted,wanted+7);
     std::string* output=nullptr;
     auto select=[&](int column){
         output=nullptr;
-        for(size_t i=0;i<5;++i)if(wanted[i]==column){output=&values[i];break;}
+        for(size_t i=0;i<7;++i)if(wanted[i]==column){output=&values[i];break;}
     };
     for(auto& value:values)value.clear();
     int column=0;
@@ -97,7 +98,11 @@ static std::wstring FrameApiLabel(){
 static double FrameValue(DWORD id){
     if(!fpsProcess||frameTimes.empty()||GetTickCount64()-lastFrameTick>2500)return HUGE_VAL;
     if(id==0x50||id==0x51){ULONGLONG now=GetTickCount64();double recent=0;unsigned count=0;auto found=streams.find(activeStream);
-        if(found!=streams.end())for(const auto& f:found->second.recent)if(now-f.tick<=1200){recent+=f.ms;++count;}
+        if(found!=streams.end())for(const auto& f:found->second.recent)if(now-f.tick<=1200){
+            const double interval=id==0x51?f.displayMs:f.ms;
+            if(interval>0){recent+=interval;++count;}
+        }
+        if(!count&&id==0x51)return HUGE_VAL;
         if(!count){recent=frameTimes.back();count=1;}
         return id==0x50?1000.0*count/recent:recent/count;
     }
@@ -146,8 +151,8 @@ static void SelectFrameStream(){
     }
     fpsStatus=L"FPS："+stream.name+L" · 已接收 "+std::to_wstring(totalFrames)+L" 帧";
 }
-static void StoreFrame(const FrameKey& key,FrameStream& stream,double ms){
-    ULONGLONG tick=GetTickCount64();stream.last=tick;stream.recent.push_back({ms,tick});
+static void StoreFrame(const FrameKey& key,FrameStream& stream,double ms,float displayMs=0){
+    ULONGLONG tick=GetTickCount64();stream.last=tick;stream.recent.push_back({ms,tick,displayMs});
     while(stream.recent.size()>512||(!stream.recent.empty()&&tick-stream.recent.front().tick>2000))stream.recent.pop_front();
     if(key==activeStream){frameTimes.push_back(ms);if(frameTimes.size()>4096)frameTimes.pop_front();totalMs+=ms;++totalFrames;lastFrameTick=tick;}
 }
@@ -179,16 +184,18 @@ static void ReadRawPresent(const std::string& line){
     StoreFrame(key,stream,1000.0*delta/frequency);
 }
 static void ParseFrameLine(std::string_view line){
-    if(pidColumn<0){auto fields=CsvRow(line);for(size_t i=0;i<fields.size();++i){
+    if(pidColumn<0){displayColumn=droppedColumn=-1;auto fields=CsvRow(line);for(size_t i=0;i<fields.size();++i){
         if(!_stricmp(fields[i].c_str(),"ProcessID"))pidColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"msBetweenPresents"))msColumn=(int)i;
+        if(!_stricmp(fields[i].c_str(),"msBetweenDisplayChange"))displayColumn=(int)i;
+        if(!_stricmp(fields[i].c_str(),"Dropped"))droppedColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"Application"))appColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"Runtime"))runtimeColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"SwapChainAddress"))chainColumn=(int)i;
     }if(pidColumn>=0&&msColumn>=0)Log(L"PresentMon schema verified: ProcessID, msBetweenPresents, SwapChainAddress.");return;}
     if(msColumn<0)return;
-    const int columns[]={pidColumn,msColumn,appColumn,chainColumn,runtimeColumn};
-    static std::string fields[5];
+    const int columns[]={pidColumn,msColumn,appColumn,chainColumn,runtimeColumn,displayColumn,droppedColumn};
+    static std::string fields[7];
     if(!ReadFrameColumns(line,columns,fields))return;
     DWORD pid=strtoul(fields[0].c_str(),NULL,10);if(!pid||pid==GetCurrentProcessId())return;
     double ms=strtod(fields[1].c_str(),NULL);if(!(ms>0&&ms<10000&&isfinite(ms)))return;
@@ -204,7 +211,13 @@ static void ParseFrameLine(std::string_view line){
         size_t slash=stream.name.find_last_of(L"\\/");if(slash!=std::wstring::npos)stream.name.erase(0,slash+1);
         if(stream.name.empty())stream.name=L"PID "+std::to_wstring(pid);
     }
-    StoreFrame(key,stream,ms);
+    float displayMs=0;
+    if(displayColumn>=0&&(droppedColumn<0||fields[6]=="0")){
+        char* end=nullptr;
+        const float value=strtof(fields[5].c_str(),&end);
+        if(*end==0&&value>0&&value<10000)displayMs=value;
+    }
+    StoreFrame(key,stream,ms,displayMs);
 }
 static void ReadFrames(){
     ReadApi();
@@ -286,7 +299,7 @@ static void StartFrames(){
         SetInformationJobObject(fpsJob,JobObjectExtendedLimitInformation,&limit,sizeof(limit));AssignProcessToJobObject(fpsJob,pi.hProcess);}
     captureSilenceLogged=false;presentSessionPending=true;
     fpsProcess=pi.hProcess;ResumeThread(pi.hThread);CloseHandle(pi.hThread);
-    csvPending.clear();errorPending.clear();lastCaptureError.clear();pidColumn=msColumn=appColumn=chainColumn=runtimeColumn=-1;
+    csvPending.clear();errorPending.clear();lastCaptureError.clear();pidColumn=msColumn=appColumn=chainColumn=runtimeColumn=displayColumn=droppedColumn=-1;
     frameTimes.clear();streams.clear();activeStream={0,""};totalMs=0;totalFrames=0;lastFrameTick=0;captureStarted=GetTickCount64();fpsStatus=L"FPS：正在等待帧事件";
     StartApi();
     Log(L"Independent PresentMon capture started.");
