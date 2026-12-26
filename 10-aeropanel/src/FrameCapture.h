@@ -183,6 +183,51 @@ static void ReadRawPresent(const std::string& line){
     stream.runtime=event==1?L"D3D9":L"DXGI";
     StoreFrame(key,stream,1000.0*delta/frequency);
 }
+// Cache the column mapping once per PresentMon header.
+static signed char frameSlots[64];
+static int lastSlot=-1;
+static void SetFrameSlots(){
+    const int columns[]={pidColumn,msColumn,appColumn,chainColumn,runtimeColumn,displayColumn,droppedColumn};
+    std::fill_n(frameSlots,64,-1);
+    lastSlot=-1;
+    for(int i=0;i<7;++i){
+        if(columns[i]<0)continue;
+        if(columns[i]>=64){lastSlot=-1;return;}
+        frameSlots[columns[i]]=(signed char)i;
+        lastSlot=std::max(lastSlot,columns[i]);
+    }
+}
+static bool ReadPlainRow(std::string_view line,std::string (&fields)[7]){
+    const char* p=line.data();
+    const char* end=p+line.size();
+    if(end>p&&end[-1]=='\r')--end;
+    for(int i=0;i<=lastSlot;++i){
+        const char* next=(const char*)memchr(p,',',end-p);
+        if(!next){if(i!=lastSlot)return false;next=end;}
+        int slot=frameSlots[i];
+        if(slot>=0)fields[slot].assign(p,next-p);
+        if(i==lastSlot)return true;
+        p=next+1;
+    }
+    return false;
+}
+// Fixed-point CSV values with at most 15 significant digits fit exactly before division.
+static double FrameNumber(const std::string& field,bool strict){
+    const char* p=field.c_str();
+    unsigned long long value=0,scale=1;
+    while(*p>='0'&&*p<='9'&&value<100000000000000ULL)value=value*10+(*p++-'0');
+    if(*p=='.'){
+        ++p;
+        while(*p>='0'&&*p<='9'&&value<100000000000000ULL&&scale<1000000000000000ULL){
+            value=value*10+(*p++-'0');scale*=10;
+        }
+    }
+    if(!*p)return double(value)/double(scale);
+    if(!strict)return strtod(field.c_str(),nullptr);
+    char* end=nullptr;
+    float result=strtof(field.c_str(),&end);
+    return *end?0:result;
+}
 static void ParseFrameLine(std::string_view line){
     if(pidColumn<0){displayColumn=droppedColumn=-1;auto fields=CsvRow(line);for(size_t i=0;i<fields.size();++i){
         if(!_stricmp(fields[i].c_str(),"ProcessID"))pidColumn=(int)i;
@@ -192,13 +237,17 @@ static void ParseFrameLine(std::string_view line){
         if(!_stricmp(fields[i].c_str(),"Application"))appColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"Runtime"))runtimeColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"SwapChainAddress"))chainColumn=(int)i;
-    }if(pidColumn>=0&&msColumn>=0)Log(L"PresentMon schema verified: ProcessID, msBetweenPresents, SwapChainAddress.");return;}
+    }SetFrameSlots();if(pidColumn>=0&&msColumn>=0)Log(L"PresentMon schema verified: ProcessID, msBetweenPresents, SwapChainAddress.");return;}
     if(msColumn<0)return;
     const int columns[]={pidColumn,msColumn,appColumn,chainColumn,runtimeColumn,displayColumn,droppedColumn};
     static std::string fields[7];
-    if(!ReadFrameColumns(line,columns,fields))return;
+    if(lastSlot>=0&&line.find('"')==std::string_view::npos){
+        if(!ReadPlainRow(line,fields))return;
+        if(chainColumn<0)fields[3].clear();
+        if(appColumn<0)fields[2].clear();
+    }else if(!ReadFrameColumns(line,columns,fields))return;
     DWORD pid=strtoul(fields[0].c_str(),NULL,10);if(!pid||pid==GetCurrentProcessId())return;
-    double ms=strtod(fields[1].c_str(),NULL);if(!(ms>0&&ms<10000&&isfinite(ms)))return;
+    double ms=FrameNumber(fields[1],false);if(!(ms>0&&ms<10000&&isfinite(ms)))return;
     FrameKey key={pid,fields[3]};
     if(streams.size()>=128&&streams.find(key)==streams.end())return;
     auto& stream=streams[key];
@@ -213,9 +262,7 @@ static void ParseFrameLine(std::string_view line){
     }
     float displayMs=0;
     if(displayColumn>=0&&(droppedColumn<0||fields[6]=="0")){
-        char* end=nullptr;
-        const float value=strtof(fields[5].c_str(),&end);
-        if(*end==0&&value>0&&value<10000)displayMs=value;
+        const float value=(float)FrameNumber(fields[5],true); if(value>0&&value<10000)displayMs=value;
     }
     StoreFrame(key,stream,ms,displayMs);
 }
