@@ -547,6 +547,20 @@ int wmain(int argc,wchar_t** argv){
         fclose(live);WaitForSingleObject(guard.hProcess,15000);CloseHandle(guard.hThread);CloseHandle(guard.hProcess);return applied&&changedOk&&restoredOk?0:1;
     }
     std::wstring report=std::wstring(folder)+L"\\test-results.txt";results=_wfopen(report.c_str(),L"wb");if(!results)return 2;
+    WorkerRetry retry;
+    retry.fail(100);
+    Check(!retry.ready(4,5099)&&retry.ready(4,5100)&&retry.ready(0,101),"worker_retry_delay_and_stop");
+    for(int n=0;n<10;++n)retry.fail(100);
+    Check(retry.until==120100,"worker_retry_cap");
+    retry={};
+    Check(retry.ready(1,101)&&retry.delay==5,"worker_retry_reset");
+    Check(HardwareMode(false,true,256,true)==4&&HardwareMode(false,true,257,true)==1&&HardwareMode(false,true,1,false)==3,"hardware_partial_modes");
+    MissingGpuProbe probe;
+    float absent[8]={};
+    absent[0]=NAN;
+    probe.pause(1,0);
+    for(int n=0;n<6;++n)probe.observe(absent,100);
+    Check(probe.pause(1,180099)&&!probe.pause(1,180100),"gpu_retry_expiry");
     PolicyTests();DisplayTests();ProcessTests();ForegroundRuleTests();FrameTests();UiTests();
     fprintf(results,"SUMMARY passed=%u failed=%u\n",passed,failed);fclose(results);printf("passed=%u failed=%u\n",passed,failed);return failed?1:0;
 }

@@ -109,6 +109,9 @@ internal static class HardwareSensors
             return 2;
 
         bool full = args.Length == 1;
+        bool gpuOnly = !full && args[1]=="gpu-only";
+        bool cpuOnly = !full && args[1]=="cpu-only";
+        bool voltageOnly = !full && !gpuOnly && !cpuOnly;
         Console.OutputEncoding=new System.Text.UTF8Encoding(false);
         var chosen=Setting("Adapter");
         var cpuVoltage=new VoltageSource(false,Setting("CpuVoltage"));
@@ -116,7 +119,7 @@ internal static class HardwareSensors
         Emit("BEGIN","",full?"full":"cpu");
         using (var owner = Process.GetProcessById(pid))
         {
-            var computer = new Computer { IsMotherboardEnabled = true, IsCpuEnabled = true, IsGpuEnabled = full };
+            var computer = new Computer { IsMotherboardEnabled = !gpuOnly, IsCpuEnabled = full || cpuOnly, IsGpuEnabled = full || gpuOnly };
             try
             {
                 computer.Open();
@@ -143,8 +146,12 @@ internal static class HardwareSensors
                 }
 
                 var chips=board?.SubHardware??Array.Empty<IHardware>();
+                ISensor[] gpuSensors=null,cpuSensors=null;
+                int refresh=0;
                 bool discover=true;
                 var values = new float[14];
+                Array.Fill(values,float.NaN);
+                bool boardOnly=false;
                 Span<char> line = stackalloc char[240];
                 do
                 {
@@ -155,11 +162,28 @@ internal static class HardwareSensors
                         cpuVoltage.Add(cpu);
                         foreach(var chip in chips)cpuVoltage.Add(chip,board.Name.Contains("B650M AORUS ELITE AX ICE",StringComparison.OrdinalIgnoreCase));
                         gpuVoltage.Add(gpu);
+                        if(voltageOnly){
+                            boardOnly=float.IsFinite(cpuVoltage.Read()) &&
+                                (Setting("CpuVoltage").Length!=0||board?.Name.Contains("B650M AORUS ELITE AX ICE",StringComparison.OrdinalIgnoreCase)==true);
+                        }
                         Emit("END",gpu?.Identifier.ToString()??"",full?"full":"cpu");
                         discover=false;
                     }
-                    var gpuSensors = gpu?.Sensors;
-                    var cpuSensors = cpu?.Sensors;
+                    if(voltageOnly){
+                        values[13]=cpuVoltage.Read();
+                        if(cpu==null&&(!boardOnly||!float.IsFinite(values[13]))){
+                            computer.IsCpuEnabled=true;
+                            foreach(var device in computer.Hardware)if(device.HardwareType==HardwareType.Cpu){cpu=device;break;}
+                            cpu?.Update();
+                            cpuVoltage.Add(cpu);
+                            values[13]=cpuVoltage.Read();
+                        }
+                        boardOnly=float.IsFinite(values[13])&&cpuVoltage.Active!=null&&cpuVoltage.Active.Hardware!=cpu&&!cpuVoltage.Needs(cpu);
+                    }else{
+                    if(refresh++%15==0){
+                        gpuSensors=gpu?.Sensors;
+                        cpuSensors=cpu?.Sensors;
+                    }
                     values[0] = Get(gpuSensors, SensorType.Temperature, "GPU Core");
                     values[1] = Get(gpuSensors, SensorType.Load, "GPU Core");
                     values[2] = Get(gpuSensors, SensorType.Load, "GPU Video Engine");
@@ -168,6 +192,7 @@ internal static class HardwareSensors
                     values[5] = Get(gpuSensors, SensorType.Clock, "GPU Memory");
                     values[6] = Get(gpuSensors, SensorType.Power, "GPU Package");
                     values[7] = gpuVoltage.Read();
+                    if(full||cpuOnly){
                     values[8] = Get(cpuSensors, SensorType.Temperature, "Core (Tctl/Tdie)");
                     if (!float.IsFinite(values[8])) values[8] = Get(cpuSensors, SensorType.Temperature, "CPU Package");
                     values[9] = Get(cpuSensors, SensorType.Load, "CPU Total");
@@ -179,8 +204,10 @@ internal static class HardwareSensors
                     }
                     values[11] = Get(cpuSensors, SensorType.Power, "Package");
                     if (!float.IsFinite(values[11])) values[11] = Get(cpuSensors, SensorType.Power, "CPU Package");
-                    values[12] = full ? UsedMemoryMiB() : float.NaN;
+                    values[12] = UsedMemoryMiB();
                     values[13] = cpuVoltage.Read();
+                    }
+                    }
                     "HW".AsSpan().CopyTo(line);
                     int length = 2;
                     foreach (float value in values)

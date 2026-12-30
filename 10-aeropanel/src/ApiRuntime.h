@@ -6,6 +6,16 @@ static bool traceWanted=false,traceSent=false,traceFailed=false;
 static void StartApiChannel(ApiChannel& channel,bool broker,bool elevate=true);
 static bool apiAdmin=false,cpuVoltageEnabled=false;
 static int hardwareModeSent=0;
+struct WorkerRetry {
+    ULONGLONG until=0;
+    unsigned delay=5;
+    void fail(ULONGLONG now){
+        until=now+delay*1000;
+        delay=std::min(120u,delay*2);
+    }
+    bool ready(int mode,ULONGLONG now)const{return !mode||now>=until;}
+};
+static WorkerRetry workerRetry;
 static bool sourceScan=false,sourceReady=false;
 static std::wstring sourceKeys[]={L"Adapter",L"CpuVoltage",L"GpuVoltage"};
 static std::wstring choices[3],cpuRail,gpuRail;
@@ -26,6 +36,32 @@ static void SourceLine(const std::string& line){
     if(i>=0&&sourcesUI[i].size()<128)sourcesUI[i].push_back({Wide(line.data()+a+1,b-a-1),label});
 }
 static bool afterburnerReady=false;
+static unsigned pendingHardware=0;
+static int HardwareMode(bool scan,bool visible,unsigned missing,bool voltage){
+    if(scan)return 1;
+    if(!visible)return 0;
+    if(!missing)return voltage?2:0;
+    if(!(missing&255u))return 4;
+    if(!(missing&~255u)&&!voltage)return 3;
+    return 1;
+}
+struct MissingGpuProbe {
+    unsigned mask=0,empty=0;
+    ULONGLONG retry=0;
+    void reset(unsigned request=0){mask=request;empty=0;retry=0;}
+    void observe(const float* values,ULONGLONG now){
+        if(!mask||retry)return;
+        for(unsigned i=0;i<8;i++)if((mask&(1u<<i))&&isfinite(values[i])){
+            empty=0;return;
+        }
+        if(++empty>=6)retry=now+180000;
+    }
+    bool pause(unsigned request,ULONGLONG now){
+        if(mask!=request||(retry&&now>=retry))reset(request);
+        return retry!=0;
+    }
+};
+static MissingGpuProbe gpuProbe;
 static ULONGLONG voltageReceived=0;
 static constexpr size_t hardwareFieldCount=14;
 static float hardwareValues[hardwareFieldCount];
@@ -99,8 +135,15 @@ static void ReadApiChannel(ApiChannel& channel){
      if(!voltageReceived)Log((L"LibreHardwareMonitor hardware fields received: "+std::to_wstring(valid)+L"/14").c_str());
      memcpy(hardwareValues,values,sizeof(values));
      voltageReceived=GetTickCount64();
+     workerRetry={};
+     if(!sourceScan&&(hardwareModeSent==1||hardwareModeSent==3))gpuProbe.observe(values,voltageReceived);
     }
-   }else if(&channel==&apiBroker&&line=="HWERROR")Log(L"LibreHardwareMonitor hardware worker unavailable.");
+   }else if(&channel==&apiBroker&&line=="HWERROR"){
+     hardwareModeSent=0;
+     voltageReceived=0;
+     workerRetry.fail(GetTickCount64());
+     Log(L"LibreHardwareMonitor hardware worker unavailable. Retry scheduled.");
+   }
    else if(line=="ELEVATED,1")Log(L"Graphics API broker elevation verified.");
    else if(&channel==&apiBroker&&line=="TRACE_READY,0"){traceFailed=true;Log(L"Combined API trace unavailable; starting ordinary fallback.");}
    else if(line.rfind("PROVIDER,",0)==0){std::wstring message=L"API trace "+Wide(line.c_str(),line.size());Log(message.c_str());}
@@ -119,10 +162,10 @@ static void ReadApi(){
     if(WriteFile(apiBroker.pipe,trace,8,&written,NULL)&&written==8)traceSent=combine;
  }
  if(traceWanted&&!combine&&!apiCollector.process)StartApiChannel(apiCollector,false);
- const int mode=sourceScan?1:!panelVisible?0:afterburnerReady?(cpuVoltageEnabled?2:0):1;
+ const int mode=HardwareMode(sourceScan,panelVisible,pendingHardware,cpuVoltageEnabled);
  if(mode!=hardwareModeSent)voltageReceived=0;
- if(mode!=hardwareModeSent&&ConnectedApi(apiBroker)){
-    const char* command=mode==2?"HARDWARE,2\n":mode==1?"HARDWARE,1\n":"HARDWARE,0\n";
+ if(mode!=hardwareModeSent&&workerRetry.ready(mode,GetTickCount64())&&ConnectedApi(apiBroker)){
+    const char* command=mode==4?"HARDWARE,4\n":mode==3?"HARDWARE,3\n":mode==2?"HARDWARE,2\n":mode==1?"HARDWARE,1\n":"HARDWARE,0\n";
     DWORD written=0;
     if(WriteFile(apiBroker.pipe,command,11,&written,NULL)&&written==11)
         hardwareModeSent=mode;

@@ -245,6 +245,13 @@ static bool ReadSensors() {
         s.key=field.legacyName?SensorKey(field.source,field.gpu,field.legacyName):L"CpuVcore";
         s.selected=SensorSelected(s.key,field.defaultSelected||!field.legacyName);
         const bool useShared=(available&(1u<<i))!=0;
+        if(i==12&&s.selected&&!useShared){
+            MEMORYSTATUSEX memory={sizeof(memory)};
+            if(GlobalMemoryStatusEx(&memory)&&memory.ullTotalPhys>=memory.ullAvailPhys){
+                s.value=(float)((memory.ullTotalPhys-memory.ullAvailPhys)/1048576.0);
+                s.valid=true;next.push_back(std::move(s));continue;
+            }
+        }
         if(i<13&&s.selected&&!useShared)missing|=1u<<i;
         if(i==13&&!cpuRail.empty())s.name+=L" · "+cpuRail;
         if(i==7&&!useShared&&!gpuRail.empty())s.name+=L" · "+gpuRail;
@@ -252,12 +259,17 @@ static bool ReadSensors() {
         s.value=useShared?afterburner[i]:hardwareValues[i];s.valid=(useShared||fresh)&&isfinite(s.value);
         next.push_back(std::move(s));
     }
-    afterburnerReady=available&&!missing;
+    const unsigned missingGpu=missing&255u;
+    const bool pauseGpu=gpuProbe.pause(available&&!sourceScan?missingGpu:0,now);
+    pendingHardware=pauseGpu?(missing&~255u):missing;
+    afterburnerReady=!pendingHardware;
+    static bool wasPaused=false;
     static unsigned previous=~0u,previousMissing=~0u;
-    if(previous!=available||previousMissing!=missing){
+    if(previous!=available||previousMissing!=missing||wasPaused!=pauseGpu){
+        wasPaused=pauseGpu;
         previous=available;previousMissing=missing;
         hardwareCaption=L"AEROPANEL / 硬件数据：";
-        hardwareCaption+=!available?L"LibreHardwareMonitor":missing?L"MSI Afterburner + LHM 补充":L"MSI Afterburner";
+        hardwareCaption+=!available&&!pendingHardware?L"Windows":pauseGpu&&pendingHardware?L"MSI Afterburner + LHM（GPU 稍后重试）":pauseGpu?L"MSI Afterburner（缺失项稍后重试）":!available?L"LibreHardwareMonitor":missing?L"MSI Afterburner + LHM 补充":L"MSI Afterburner";
         std::wstring msg=L"Hardware source: "+hardwareCaption+L" | LHM requested:";
         for(unsigned i=0;i<13;++i)if(missing&(1u<<i))msg+=L" "+std::wstring(fields[i].label);
         Log(msg.c_str());
@@ -310,6 +322,7 @@ static void SourceMenu(HWND h){
         }
         WritePrivateProfileStringW(L"Capture",L"BoardVoltage",cpuVoltageEnabled?L"1":L"0",iniPath);
     }
+    gpuProbe.reset();
     hardwareModeSent=-1;voltageReceived=0;sourceReady=false;
     ReadSensors();ReadApi();
 }
@@ -323,6 +336,7 @@ static void RestorePosition() {
 static int graphStyle=0,graphScope=0;
 static void LoadSettings() {
     for(int i=0;i<3;i++){wchar_t id[512]={};GetPrivateProfileStringW(L"Sources",sourceKeys[i].c_str(),L"",id,512,iniPath);choices[i]=id;}
+    gpuProbe.reset();
     sensorSelection.clear();
     xPos=Setting(L"X",0);yPos=Setting(L"Y",0);panelWidth=Clamp(Setting(L"Width",700),320,3000);
     panelHeight=Clamp(Setting(L"Height",420),160,2000);interval=Clamp(Setting(L"RefreshMs",1000),250,5000);
@@ -1076,6 +1090,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         if(id==67||(id>=69&&id<=71)){tuning::Command(h,id);RefreshPlugin(h);return 0;}
         if(id==84){SelectSettingsSection(2);return 0;}
         if(id==54){
+            gpuProbe.reset();
             if(sourceReady&&hardwareModeSent==1){SourceMenu(h);return 0;}
             sourceReady=false;sourceScan=true;SetDlgItemTextW(h,54,L"正在读取硬件…");
             EnableWindow(GetDlgItem(h,54),FALSE);SetTimer(h,540,200,NULL);SetTimer(h,541,15000,NULL);ReadApi();return 0;
@@ -1123,7 +1138,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.2.4-preview.1\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.2.4\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}

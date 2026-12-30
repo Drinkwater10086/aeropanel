@@ -59,7 +59,7 @@ int wmain(int argc,wchar_t** argv){
      continue;
     }
     if(line=="HARDWARE,0"){stopVoltage();continue;}
-    if(line=="HARDWARE,1"||line=="HARDWARE,2"){
+    if(line=="HARDWARE,1"||line=="HARDWARE,2"||line=="HARDWARE,3"||line=="HARDWARE,4"){
      if(!elevation.TokenIsElevated)continue;
      stopVoltage();
      wchar_t module[MAX_PATH]={};
@@ -79,6 +79,8 @@ int wmain(int argc,wchar_t** argv){
      }
      command+=std::to_wstring(GetCurrentProcessId());
      if(line=="HARDWARE,2")command+=L" voltage-only";
+     if(line=="HARDWARE,3")command+=L" gpu-only";
+     if(line=="HARDWARE,4")command+=L" cpu-only";
      SECURITY_ATTRIBUTES attrs={sizeof(attrs),NULL,TRUE};
      HANDLE write=NULL;
      if(CreatePipe(&voltagePipe,&write,&attrs,0)){
