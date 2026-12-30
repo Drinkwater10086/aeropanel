@@ -151,7 +151,7 @@ static void TryStartAfterburner(){
     Log(result>32?L"Requested MSI Afterburner startup.":L"MSI Afterburner startup unavailable.");
 }
 
-static unsigned ReadAfterburner(float (&values)[13],const char* const (&names)[13]){
+static unsigned ReadAfterburner(float (&values)[13],const DWORD (&sources)[13],int& gpuGroup){
     HANDLE map=OpenFileMappingW(FILE_MAP_READ,FALSE,L"MAHMSharedMemory");
     if(!map)return 0;
     const auto* view=(const BYTE*)MapViewOfFile(map,FILE_MAP_READ,0,0,0);
@@ -167,12 +167,23 @@ static unsigned ReadAfterburner(float (&values)[13],const char* const (&names)[1
            stamp&&stamp<=now+2&&now<=stamp+10ULL){
             for(DWORD i=0;i<count;++i){
                 const BYTE* row=view+header+(size_t)i*stride;
+                DWORD source=word(row+1320),index=word(row+1316);
                 float value;memcpy(&value,row+1300,sizeof(value));
                 if(!isfinite(value)||fabs(value)>FLT_MAX/2)continue;
-                for(size_t j=0;j<13;++j)
-                    if(!strncmp((const char*)row,names[j],260)){
-                        values[j]=value;found|=1u<<j;break;
-                    }
+                for(unsigned j=0;j<13;++j){
+                    if(source!=sources[j])continue;
+                    if(j<8){
+                        if(index>=64)break;
+                        // Preserve GPU2 preference without mixing devices.
+                        if(gpuGroup<0||(index==1&&gpuGroup!=1)){
+                            gpuGroup=(int)index;
+                            found&=~255u;
+                            std::fill_n(values,8,NAN);
+                        }
+                        if(index!=(DWORD)gpuGroup)break;
+                    }else if(j<12&&index!=0xffffffffu)break;
+                    values[j]=value;found|=1u<<j;break;
+                }
             }
         }
     }
@@ -180,6 +191,7 @@ static unsigned ReadAfterburner(float (&values)[13],const char* const (&names)[1
     return found;
 }
 
+static bool sharedVoltage=false;
 static bool ReadSensors() {
     struct Field {DWORD source,gpu;const char* legacyName;const wchar_t* label;const wchar_t* unit;bool defaultSelected;};
     static const Field fields[]={
@@ -196,7 +208,7 @@ static bool ReadSensors() {
         {0xA0,0xFFFFFFFF,"CPU clock",L"CPU 平均核心频率",L"MHz",true},
         {0x100,0xFFFFFFFF,"CPU power",L"CPU 封装功耗",L"W",true},
         {0x91,0,"RAM usage",L"物理内存用量",L"MB",true},
-        {0xA001,0xFFFFFFFF,nullptr,L"CPU Vcore（ITE IT8689E / Voltage #1）",L"V",false},
+        {0xA001,0xFFFFFFFF,nullptr,L"CPU 电压",L"V",false},
     };
     static_assert(sizeof(fields)/sizeof(fields[0])==hardwareFieldCount);
     static std::vector<Sensor> next;
@@ -204,19 +216,26 @@ static bool ReadSensors() {
     static ULONGLONG lastCompleteAfterburner=0;
     float afterburner[13];
     std::fill_n(afterburner,13,NAN);
-    const char* names[13];
-    for(size_t i=0;i<13;++i)names[i]=fields[i].legacyName;
+    DWORD sources[13];
+    for(size_t i=0;i<13;++i)sources[i]=fields[i].source;
     const auto now=GetTickCount64();
-    if(ReadAfterburner(afterburner,names)==0x1fff){
+    int gpuGroup=-1;
+    unsigned available=ReadAfterburner(afterburner,sources,gpuGroup);
+    static int previousGroup=-1;
+    static unsigned cachedMask=0;
+    if(gpuGroup>=0&&gpuGroup!=previousGroup){cachedMask&=~255u;previousGroup=gpuGroup;}
+    if((cachedMask&~available)&&now-lastCompleteAfterburner<=3000){
+        for(unsigned i=0;i<13;++i)if((cachedMask&~available)&(1u<<i))afterburner[i]=lastAfterburner[i];
+        available|=cachedMask;
+    }else{
+        cachedMask=available;
         memcpy(lastAfterburner,afterburner,sizeof(afterburner));
         lastCompleteAfterburner=now;
     }
-    // A partially updated snapshot should not restart the hardware worker.
-    const bool shared=lastCompleteAfterburner&&now-lastCompleteAfterburner<=3000;
-    if(shared)memcpy(afterburner,lastAfterburner,sizeof(afterburner));
-    if(shared!=afterburnerReady)Log(shared?L"Hardware source: MSI Afterburner + CPU voltage worker.":L"Hardware source: full LibreHardwareMonitor worker.");
-    afterburnerReady=shared;
-    hardwareCaption=shared?L"AEROPANEL / 硬件数据：MSI Afterburner":L"AEROPANEL / 硬件数据：LibreHardwareMonitor";
+    if(!choices[0].empty())available&=~255u;
+    if(!choices[2].empty())available&=~(1u<<7);
+    sharedVoltage=(available&(1u<<7))!=0;
+    unsigned missing=0;
     const bool fresh=voltageReceived&&GetTickCount64()-voltageReceived<=4500;
     for(size_t i=0;i<hardwareFieldCount;++i){
         const auto& field=fields[i];
@@ -225,13 +244,74 @@ static bool ReadSensors() {
         s.source=field.source;s.gpu=field.gpu;s.name=field.label;s.units=field.unit;
         s.key=field.legacyName?SensorKey(field.source,field.gpu,field.legacyName):L"CpuVcore";
         s.selected=SensorSelected(s.key,field.defaultSelected||!field.legacyName);
-        const bool useShared=shared&&i<13;
+        const bool useShared=(available&(1u<<i))!=0;
+        if(i<13&&s.selected&&!useShared)missing|=1u<<i;
+        if(i==13&&!cpuRail.empty())s.name+=L" · "+cpuRail;
+        if(i==7&&!useShared&&!gpuRail.empty())s.name+=L" · "+gpuRail;
         if(useShared&&i==10)s.name=L"CPU 报告频率";
         s.value=useShared?afterburner[i]:hardwareValues[i];s.valid=(useShared||fresh)&&isfinite(s.value);
         next.push_back(std::move(s));
     }
-    statusText=shared||fresh||!panelVisible?L"":L"LibreHardwareMonitor：等待硬件读数";
+    afterburnerReady=available&&!missing;
+    static unsigned previous=~0u,previousMissing=~0u;
+    if(previous!=available||previousMissing!=missing){
+        previous=available;previousMissing=missing;
+        hardwareCaption=L"AEROPANEL / 硬件数据：";
+        hardwareCaption+=!available?L"LibreHardwareMonitor":missing?L"MSI Afterburner + LHM 补充":L"MSI Afterburner";
+        std::wstring msg=L"Hardware source: "+hardwareCaption+L" | LHM requested:";
+        for(unsigned i=0;i<13;++i)if(missing&(1u<<i))msg+=L" "+std::wstring(fields[i].label);
+        Log(msg.c_str());
+        if(picker&&GetDlgItem(picker,15))SetDlgItemTextW(picker,15,hardwareCaption.c_str());
+    }
+    statusText=afterburnerReady||fresh||!panelVisible?L"":L"LibreHardwareMonitor：等待硬件读数";
     PublishSensors(next);return fresh;
+}
+static void SourceMenu(HWND h){
+    HMENU root=CreatePopupMenu();
+    const wchar_t* labels[]={L"显卡",L"CPU 电压",L"GPU 电压"};
+    auto options=std::vector<SourceList>(sourcesUI,sourcesUI+3);
+    for(int i=0;i<3;i++){
+        auto sub=CreatePopupMenu();
+        UINT base=1000+i*200;
+        AppendMenuW(sub,MF_STRING|(choices[i].empty()?MF_CHECKED:0),base,L"自动");
+        bool matched=choices[i].empty();
+        for(size_t j=0;j<options[i].size();j++){
+            auto& opt=options[i][j];
+            bool current=opt.first==choices[i];matched|=current;
+            AppendMenuW(sub,MF_STRING|(current?MF_CHECKED:0),base+j+1,opt.second.c_str());
+        }
+        if(!matched)AppendMenuW(sub,MF_GRAYED,0,(L"未找到已选项 "+choices[i]).c_str());
+        if(i==1)AppendMenuW(sub,MF_STRING|(!cpuVoltageEnabled?MF_CHECKED:0),1900,L"关闭 CPU 电压");
+        AppendMenuW(root,MF_POPUP,(UINT_PTR)sub,labels[i]);
+    }
+    AppendMenuW(root,MF_GRAYED,0,(L"CPU： "+(cpuVoltageEnabled?(cpuRail.empty()?L"N/A":cpuRail):L"已关闭")).c_str());
+    AppendMenuW(root,MF_GRAYED,0,(L"GPU： "+(sharedVoltage?std::wstring(L"MSI Afterburner"):gpuRail.empty()?std::wstring(L"N/A"):gpuRail)).c_str());
+    AppendMenuW(root,MF_GRAYED,0,L"选择后立即保存 · VID 为请求电压");
+    RECT r{};GetWindowRect(GetDlgItem(h,54),&r);
+    int id=TrackPopupMenu(root,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,h,NULL);
+    DestroyMenu(root);
+    if(!id)return;
+    auto save=[&](int i,std::wstring value){
+        if(!WritePrivateProfileStringW(L"Sources",sourceKeys[i].c_str(),value.c_str(),iniPath)){
+            MessageBoxW(h,L"保存来源失败",L"AeroPanel",MB_ICONWARNING);return false;}
+        choices[i]=value;return true;
+    };
+    if(id!=1900){
+        int i=(id-1000)/200,j=(id-1000)%200;
+        if(!save(i,j?options[i][j-1].first:L""))return;
+        if(i==0)save(2,L"");
+    }
+    if(id==1900||(id>=1200&&id<1400)){
+        cpuVoltageEnabled=id!=1900;
+        if(cpuVoltageEnabled){
+            WritePrivateProfileStringW(L"Sensors",L"CpuVcore",L"1",iniPath);
+            sensorSelection[L"CpuVcore"]=true;
+            for(size_t n=0;n<pickerSnapshot.size();++n)if(pickerSnapshot[n].source==0xA001)SendMessageW(sensorList,LB_SETSEL,TRUE,n);
+        }
+        WritePrivateProfileStringW(L"Capture",L"BoardVoltage",cpuVoltageEnabled?L"1":L"0",iniPath);
+    }
+    hardwareModeSent=-1;voltageReceived=0;sourceReady=false;
+    ReadSensors();ReadApi();
 }
 static void RestorePosition() {
     if(!panelVisible)return;
@@ -242,6 +322,7 @@ static void RestorePosition() {
 }
 static int graphStyle=0,graphScope=0;
 static void LoadSettings() {
+    for(int i=0;i<3;i++){wchar_t id[512]={};GetPrivateProfileStringW(L"Sources",sourceKeys[i].c_str(),L"",id,512,iniPath);choices[i]=id;}
     sensorSelection.clear();
     xPos=Setting(L"X",0);yPos=Setting(L"Y",0);panelWidth=Clamp(Setting(L"Width",700),320,3000);
     panelHeight=Clamp(Setting(L"Height",420),160,2000);interval=Clamp(Setting(L"RefreshMs",1000),250,5000);
@@ -286,7 +367,9 @@ static std::wstring ValueText(const Sensor& s) {
     if(s.units==L"V")precision=3;
     else if(s.units==L"W"||s.units==L"ms"||s.units==L"FPS")precision=1;
     swprintf(value,90,L"%.*f",precision,s.value);
-    return std::wstring(value)+(s.units.empty()?L"":L" "+s.units);
+    std::wstring prefix;
+    if(s.units==L"V"&&(s.name.find(L"VID")!=std::wstring::npos||s.name.find(L"Vid")!=std::wstring::npos))prefix=L"VID ";
+    return prefix+std::wstring(value)+(s.units.empty()?L"":L" "+s.units);
 }
 static bool ShouldSuggestFrameIssue(){
     if(!captureEnabled||isfinite(FrameValue(0x50)))return false;
@@ -743,7 +826,7 @@ static void SelectSettingsSection(int section){
     if(section==1&&!switcher)section=2;
     settingsSection=section;
     for(int id=60;id<=77;++id)ShowWindow(GetDlgItem(picker,id),section==2?SW_SHOW:SW_HIDE);
-    for(int id=10;id<=53;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
+    for(int id=10;id<=54;++id){HWND item=GetDlgItem(picker,id);if(item)ShowWindow(item,section==0?SW_SHOW:SW_HIDE);}
     if(section==2)RefreshPlugin(picker);
     resolutionui::Show(section==1);
     resolutionui::Status();
@@ -816,7 +899,7 @@ static void LayoutPicker(HWND h){
     place(44,right,px(346),px(180),px(24));place(39,right+px(196),px(342),rightWidth-px(196),px(26));
     place(46,right,px(388),rightWidth,px(52));
     place(48,right,px(448),px(109),px(28));place(49,right+px(112),px(445),rightWidth-px(181),px(29));place(50,right+rightWidth-px(63),px(445),px(63),px(29));
-    place(45,right,px(480),rightWidth,px(43));place(47,right,px(527),rightWidth,px(24));
+    place(45,right,px(480),px(80),px(43));place(54,right+px(90),px(486),rightWidth-px(90),px(30));place(47,right,px(527),rightWidth,px(24));
     if(batch)EndDeferWindowPos(batch);
     SetWindowPos(GetDlgItem(h,80),NULL,px(12),px(5),px(150),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
     SetWindowPos(GetDlgItem(h,81),NULL,px(174),px(5),px(170),px(30),SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
@@ -846,7 +929,15 @@ static void ToggleSettingsFullscreen(){
     }
 }
 static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
-    if(m==WM_CREATE){
+    if(m==WM_TIMER&&(w==540||w==541)){
+        if(sourceReady||w==541){
+            KillTimer(h,540);KillTimer(h,541);
+            SetDlgItemTextW(h,54,L"显卡与电压来源…");EnableWindow(GetDlgItem(h,54),TRUE);
+            if(sourceReady)SourceMenu(h);else MessageBoxW(h,L"未收到传感器列表，请检查采集器和 PawnIO。",L"AeroPanel",MB_ICONWARNING);
+            sourceScan=false;
+        }
+        return 0;
+    }    if(m==WM_CREATE){
         picker=h;
         CreateSettingsTheme(h);
         BOOL dark=TRUE;DwmSetWindowAttribute(h,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
@@ -897,6 +988,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         CreateWindowW(L"BUTTON",L"清空",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,112,432,90,30,h,(HMENU)12,appInstance,NULL);
         CreateWindowW(L"BUTTON",L"保存",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,432,432,90,30,h,(HMENU)13,appInstance,NULL);
         CreateWindowW(L"BUTTON",L"取消",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,532,432,90,30,h,(HMENU)14,appInstance,NULL);
+        SettingControl(h,L"BUTTON",L"显卡与电压来源…",54,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"检查依赖",51,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"检查更新",52,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"硬件监控",80,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
@@ -983,6 +1075,11 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         }
         if(id==67||(id>=69&&id<=71)){tuning::Command(h,id);RefreshPlugin(h);return 0;}
         if(id==84){SelectSettingsSection(2);return 0;}
+        if(id==54){
+            if(sourceReady&&hardwareModeSent==1){SourceMenu(h);return 0;}
+            sourceReady=false;sourceScan=true;SetDlgItemTextW(h,54,L"正在读取硬件…");
+            EnableWindow(GetDlgItem(h,54),FALSE);SetTimer(h,540,200,NULL);SetTimer(h,541,15000,NULL);ReadApi();return 0;
+        }
         if(id==53){
             bool on=IsDlgButtonChecked(h,53)==BST_CHECKED;
             if(!resolution::SetStartup(on)){
@@ -1026,7 +1123,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.2.3\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.2.4-preview.1\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -1075,6 +1172,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         HFONT old=(HFONT)SelectObject(item->hDC,settingsFont?settingsFont:fontHandle);DrawTextW(item->hDC,text,-1,&item->rcItem,DT_CENTER|DT_VCENTER|DT_SINGLELINE);SelectObject(item->hDC,old);
         if(item->itemState&ODS_FOCUS){RECT r=item->rcItem;InflateRect(&r,-4,-4);DrawFocusRect(item->hDC,&r);}return TRUE;}}
     if(m==WM_DESTROY){
+        sourceScan=false;KillTimer(h,540);KillTimer(h,541);
         KillTimer(h,settingsLayoutTimer);
         settingsDragging=settingsLayoutQueued=false;
         settingsFullscreen=false;
@@ -1121,7 +1219,7 @@ static void ShowMenu(){
     AppendMenuW(menu,MF_STRING,3,fpsProcess?L"停止独立 FPS 采集":L"启用独立 FPS 采集");
     AppendMenuW(menu,MF_STRING|(apiAdmin?MF_CHECKED:0),14,L"增强 API 识别（管理员）");
     AppendMenuW(menu,MF_STRING,15,L"反馈帧率缺失（GitHub Issue）");
-    AppendMenuW(menu,MF_STRING|(cpuVoltageEnabled?MF_CHECKED:0),16,L"CPU Vcore（主板）");
+    AppendMenuW(menu,MF_STRING|(cpuVoltageEnabled?MF_CHECKED:0),16,L"CPU 电压");
     AppendMenuW(menu,MF_SEPARATOR,0,NULL);
     AppendMenuW(menu,MF_STRING|(transparentBackground?MF_CHECKED:0),7,L"透明背景");
     AppendMenuW(menu,MF_STRING|(clickThrough?MF_CHECKED:0),8,L"鼠标穿透（透明模式）");
@@ -1275,7 +1373,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int){
         if(wcsstr(command,L"--ui-smoke")||!wcsstr(command,L"--background"))OpenPicker();
         if(captureEnabled||wcsstr(command,L"--fps-smoke"))StartFrames();
     }
-    Log(L"Started: LibreHardwareMonitor sensor reader.");
+    Log(L"AeroPanel started.");
     MSG msg;int result;while((result=GetMessageW(&msg,NULL,0,0))>0){
         if(CaptureOverlayHotkey(msg))continue;
         if(picker&&msg.message==WM_KEYDOWN&&(msg.hwnd==picker||IsChild(picker,msg.hwnd))&&

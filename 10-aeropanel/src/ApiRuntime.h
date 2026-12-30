@@ -6,6 +6,25 @@ static bool traceWanted=false,traceSent=false,traceFailed=false;
 static void StartApiChannel(ApiChannel& channel,bool broker,bool elevate=true);
 static bool apiAdmin=false,cpuVoltageEnabled=false;
 static int hardwareModeSent=0;
+static bool sourceScan=false,sourceReady=false;
+static std::wstring sourceKeys[]={L"Adapter",L"CpuVoltage",L"GpuVoltage"};
+static std::wstring choices[3],cpuRail,gpuRail;
+using SourceList=std::vector<std::pair<std::wstring,std::wstring>>;
+static SourceList sourcesUI[3];
+static void SourceLine(const std::string& line){
+    auto a=line.find(',',4),b=line.find(',',a+1);
+    if(a==std::string::npos||b==std::string::npos)return;
+    auto kind=line.substr(4,a-4);
+    if(kind=="BEGIN"){for(auto& items:sourcesUI)items.clear();sourceReady=false;cpuRail.clear();gpuRail.clear();return;}
+    if(kind=="END"){sourceReady=line.substr(b+1)=="full";return;}
+    int n=MultiByteToWideChar(CP_UTF8,0,line.data()+b+1,line.size()-b-1,NULL,0);
+    std::wstring label(n,0);
+    if(n)MultiByteToWideChar(CP_UTF8,0,line.data()+b+1,line.size()-b-1,label.data(),n);
+    if(kind=="CPU"){cpuRail=label;return;}
+    if(kind=="GPU"){gpuRail=label;return;}
+    int i=kind=="A"?0:kind=="C"?1:kind=="G"?2:-1;
+    if(i>=0&&sourcesUI[i].size()<128)sourcesUI[i].push_back({Wide(line.data()+a+1,b-a-1),label});
+}
 static bool afterburnerReady=false;
 static ULONGLONG voltageReceived=0;
 static constexpr size_t hardwareFieldCount=14;
@@ -62,6 +81,7 @@ static void ReadApiChannel(ApiChannel& channel){
       std::wstring message=L"Graphics API identified: "+apiidentity::Names(item.mask)+L" PID="+std::to_wstring(pid);Log(message.c_str());}}
    }else if(&channel==&apiCollector&&line.rfind("STACK,",0)==0&&line.size()<4096&&apiAdmin&&ConnectedApi(apiBroker)){
     line+='\n';DWORD written=0;WriteFile(apiBroker.pipe,line.data(),(DWORD)line.size(),&written,NULL);
+   }else if(&channel==&apiBroker&&line.rfind("SRC,",0)==0){SourceLine(line);
    }else if(&channel==&apiBroker&&line.rfind("HW,",0)==0){
     float values[hardwareFieldCount];
     const char* field=line.c_str()+3;
@@ -99,8 +119,8 @@ static void ReadApi(){
     if(WriteFile(apiBroker.pipe,trace,8,&written,NULL)&&written==8)traceSent=combine;
  }
  if(traceWanted&&!combine&&!apiCollector.process)StartApiChannel(apiCollector,false);
- const int mode=!panelVisible?0:afterburnerReady?(cpuVoltageEnabled?2:0):1;
- if(!mode)voltageReceived=0;
+ const int mode=sourceScan?1:!panelVisible?0:afterburnerReady?(cpuVoltageEnabled?2:0):1;
+ if(mode!=hardwareModeSent)voltageReceived=0;
  if(mode!=hardwareModeSent&&ConnectedApi(apiBroker)){
     const char* command=mode==2?"HARDWARE,2\n":mode==1?"HARDWARE,1\n":"HARDWARE,0\n";
     DWORD written=0;

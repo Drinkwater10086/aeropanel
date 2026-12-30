@@ -31,7 +31,7 @@ int wmain(int argc,wchar_t** argv){
   };
   while(WaitForMultipleObjects(2,handles,FALSE,100)==WAIT_TIMEOUT){
    if(voltageProcess){
-    DWORD ready=0,got=0;char readings[256];
+    DWORD ready=0,got=0;char readings[4096];
     if(PeekNamedPipe(voltagePipe,NULL,0,NULL,&ready,NULL)&&ready&&
        ReadFile(voltagePipe,readings,std::min<DWORD>(ready,sizeof(readings)),&got,NULL)){
      voltagePending.append(readings,got);
@@ -39,9 +39,9 @@ int wmain(int argc,wchar_t** argv){
      while((end=voltagePending.find('\n'))!=std::string::npos){
       auto line=voltagePending.substr(0,end);voltagePending.erase(0,end+1);
       if(!line.empty()&&line.back()=='\r')line.pop_back();
-      if(line.rfind("HW,",0)==0&&line.size()<256)printf("%s\n",line.c_str());
+      if((line.rfind("HW,",0)==0||line.rfind("SRC,",0)==0)&&line.size()<2048)printf("%s\n",line.c_str());
      }
-     if(voltagePending.size()>256)voltagePending.clear();
+     if(voltagePending.size()>2048)voltagePending.clear();
     }
     if(WaitForSingleObject(voltageProcess,0)==WAIT_OBJECT_0){stopVoltage();printf("HWERROR\n");}
    }
