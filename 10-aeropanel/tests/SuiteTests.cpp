@@ -561,6 +561,38 @@ int wmain(int argc,wchar_t** argv){
     probe.pause(1,0);
     for(int n=0;n<6;++n)probe.observe(absent,100);
     Check(probe.pause(1,180099)&&!probe.pause(1,180100),"gpu_retry_expiry");
+    {
+        using namespace resolution;
+        namespace color=resolution::icc;
+        static std::wstring applied;
+        static bool fail=false;
+        static int changes=0;
+        color::locate=[](const Config&,color::Target& t){t.id=L"mock";return true;};
+        color::applyProfile=[](const color::Target&,const std::wstring& value){
+            if(fail)return false;applied=value;++changes;return true;
+        };
+        color::readProfile=[](const color::Target&){return std::wstring(L"before.icm");};
+        color::usable=[](const std::wstring& v){return !v.empty();};
+        Config a,b;a.path=L"C:\\Mock\\Game.exe";b.path=L"D:\\Mock\\Game.exe";
+        color::Target t;t.id=L"mock";
+        color::write(color::defaultKey(t),L"");
+        color::write(color::ruleKey(a),L"game.icc");
+        color::sync(&a);
+        Check(applied==L"game.icc"&&!color::read(L"Recovery").empty(),"icc_apply_and_journal");
+        color::sync(&a);
+        Check(changes==1,"icc_no_repeat");
+        color::sync(&b);
+        Check(applied==L"before.icm"&&color::pending.empty(),"icc_exact_path_auto_restore");
+        color::write(color::defaultKey(t),L"desktop.icm");
+        color::sync(&a);fail=true;color::sync(nullptr);
+        Check(!color::pending.empty()&&color::retry,"icc_restore_failure_retained");
+        fail=false;color::retry=0;color::active.clear();color::sync(nullptr);
+        Check(applied==L"desktop.icm"&&color::read(L"Recovery").empty(),"icc_recover_explicit_default");
+        color::write(color::ruleKey(a),L"");color::write(color::defaultKey(t),L"");
+        color::sync(&a);Check(changes==4,"icc_disabled_no_write");
+        Check(!color::valid(L"..\\bad.icc")&&!color::valid(L"bad.exe"),"icc_reject_paths");
+        color::locate=color::resolve;color::applyProfile=color::set;color::readProfile=color::current;color::usable=color::valid;
+    }
     PolicyTests();DisplayTests();ProcessTests();ForegroundRuleTests();FrameTests();UiTests();
     fprintf(results,"SUMMARY passed=%u failed=%u\n",passed,failed);fclose(results);printf("passed=%u failed=%u\n",passed,failed);return failed?1:0;
 }

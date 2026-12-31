@@ -252,6 +252,7 @@ static void Create(HWND h){
     add(L"BUTTON",L"保存新规则",127,BS_OWNERDRAW|WS_TABSTOP);
     add(L"BUTTON",L"删除所选",124,BS_OWNERDRAW|WS_TABSTOP);
     add(L"BUTTON",L"查看已启用规则",126,BS_OWNERDRAW|WS_TABSTOP);
+    add(L"BUTTON",L"所选规则 ICC",139,BS_OWNERDRAW|WS_TABSTOP);
     add(L"BUTTON",L"查看日志",119,BS_OWNERDRAW|WS_TABSTOP);add(L"BUTTON",L"关闭设置",120,BS_OWNERDRAW|WS_TABSTOP);
 }
 static void Show(bool show){
@@ -295,6 +296,7 @@ static void Layout(HWND h,double scale,int width,int height){
     place(123,22,413,105,28);place(127,137,413,112,28);place(124,259,413,105,28);place(126,374,413,152,28);
     place(112,22,449,110,28);place(113,142,449,116,28);place(114,268,449,126,28);
     place(117,402,449,-1,27);place(116,22,482,-1,26);place(118,22,510,-1,24);
+    MoveWindow(GetDlgItem(h,139),s(150),height-s(44),s(160),s(30),FALSE);
     MoveWindow(GetDlgItem(h,119),s(22),height-s(44),s(115),s(30),FALSE);
     MoveWindow(GetDlgItem(h,115),width-s(258),height-s(44),s(110),s(30),FALSE);
     MoveWindow(GetDlgItem(h,120),width-s(136),height-s(44),s(114),s(30),FALSE);
@@ -539,7 +541,14 @@ static bool Command(int id){
             if(editedRule>=0&&(size_t)editedRule<rules.size()){selection=editedRule;rules[selection]=rule;}
             else {selection=(int)rules.size();rules.push_back(std::move(rule));}
         }
+        std::wstring oldIcc;
+        int previous=id==124?SelectedRule():editedRule;
+        if(previous>=0&&(size_t)previous<resolution::foregroundRules.size()){
+            auto old=resolution::icc::ruleKey(resolution::foregroundRules[previous]);
+            if(id==124||((size_t)previous<rules.size()&&old!=resolution::icc::ruleKey(rules[previous])))oldIcc=old;
+        }
         if(resolution::SaveForegroundRules(rules)){
+            if(!oldIcc.empty())resolution::icc::write(oldIcc,L"");
             editedRule=-1;
         SendMessageW(Item(137),BM_SETCHECK,BST_UNCHECKED,0);RefreshRules();
             if(selection>=0){
@@ -573,6 +582,12 @@ static bool Command(int id){
     }
     if(id==114){resolution::config.enabled=false;WritePrivateProfileStringW(L"Resolution",L"Enabled",L"0",iniPath);SendMessageW(Item(100),BM_SETCHECK,BST_UNCHECKED,0);
         if(resolution::Exists(resolution::recoveryFile))resolution::Restore();else resolution::Note(L"没有恢复记录，已暂停自动切换");Status();return true;}
+    if(id==139){
+        int i=SelectedRule();
+        if(i<0||(size_t)i>=resolution::foregroundRules.size())MessageBoxW(picker,L"请先在规则表中选中已保存的程序。",L"ICC",MB_ICONINFORMATION);
+        else resolution::icc::menu(picker,resolution::foregroundRules[i],Item(139));
+        return true;
+    }
     if(id==119){ShellExecuteW(picker,L"open",L"notepad.exe",logPath,NULL,SW_SHOWNORMAL);return true;}
     if(id==120){DestroyWindow(picker);return true;}
     return false;

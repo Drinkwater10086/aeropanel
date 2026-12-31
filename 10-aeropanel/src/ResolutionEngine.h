@@ -291,6 +291,7 @@ static bool CurrentFor(const Config& cfg,SavedMode& saved){
         if(!_wcsicmp(cfg.monitor.c_str(),monitor.id.c_str()))return CurrentDevice(monitor.device.c_str(),saved);
     return false;
 }
+#include "DisplayICC.h"
 static bool LoadRecovery(SavedMode& saved,std::wstring* fallback=nullptr){
     FILE* f=_wfopen(recoveryFile.c_str(),L"rb");if(!f)return false;
     bool ok=fread(&saved,1,sizeof(saved),f)==sizeof(saved);
@@ -660,6 +661,7 @@ static void WatchActiveGame(const std::vector<ProcessInfo>& entries,DWORD ownSes
 }
 static void Tick(){
     ULONGLONG now=GetTickCount64();
+    if((!config.enabled||icc::active.empty())&&!icc::pending.empty())icc::sync(nullptr);
     if(preview){if(now>=previewUntil&&now>=retryAt){if(!Restore())retryAt=now+3000;}return;}
     if(pendingRecovery)return;
     if((policy.active&&session.platform==4)||(!policy.active&&config.platform==4)){
@@ -667,14 +669,14 @@ static void Tick(){
         nextPoll=now+1000;
         if(now<retryAt)return;
         if(activeGameProcess){
-            if(policy.active&&config.enabled&&WaitForSingleObject(activeGameProcess,0)==WAIT_TIMEOUT){VerifyActiveMode(now);return;}
+            if(policy.active&&config.enabled&&WaitForSingleObject(activeGameProcess,0)==WAIT_TIMEOUT){VerifyActiveMode(now);if(icc::retry)icc::sync(&session);return;}
             ReleaseActiveGameProcess();
         }
         static std::vector<ProcessInfo> entries;entries.clear();DWORD ownSession=0;
         if(!scanRuleProcesses(entries,ownSession))return;
         if(policy.active&&config.enabled){
             const auto state=MatchPath(session,entries,ownSession);
-            if(state==Presence::Present){WatchActiveGame(entries,ownSession);VerifyActiveMode(now);}
+            if(state==Presence::Present){WatchActiveGame(entries,ownSession);VerifyActiveMode(now);if(icc::retry)icc::sync(&session);}
             if(state!=Presence::Absent)return;
         }
         const Config* match=nullptr;
@@ -694,6 +696,7 @@ static void Tick(){
             if(Apply(*match,false))policy.active=true;
             else retryAt=now+3000;
         }
+        icc::sync(match);
         return;
     }
     if(pendingRecovery||(!config.enabled&&!policy.active)||now<nextPoll||now<retryAt)return;
@@ -727,11 +730,12 @@ static void MigrateSingleRule(){
     config.platform=4;
 }
 static void Init(){
+    icc::pending=icc::read(L"Recovery");if(!icc::pending.empty())icc::restore();
     recoveryFile=std::wstring(folder)+L"\\display-recovery.bin";ReadConfig();ReadForegroundRules();MigrateSingleRule();pendingRecovery=Exists(recoveryFile);
     if(pendingRecovery){Note(L"发现未恢复记录，请打开分辨率板块恢复");return;}
     HANDLE legacy=OpenMutexW(SYNCHRONIZE,FALSE,L"Local\\DeltaResolutionWatcher");
     if(legacy){CloseHandle(legacy);config.enabled=false;Note(L"旧版分辨率工具正在运行，请先退出旧版");return;}
     status=config.enabled?L"自动切换已启用，等待目标程序":L"自动切换已关闭";
 }
-static void Shutdown(){if(policy.active||preview)Restore();ReleaseActiveGameProcess();}
+static void Shutdown(){if(policy.active||preview)Restore();icc::restore();ReleaseActiveGameProcess();if(icc::module){FreeLibrary(icc::module);icc::module=nullptr;}}
 }
