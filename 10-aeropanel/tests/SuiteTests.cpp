@@ -549,6 +549,74 @@ static void UiTests(){
     Check(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=handles+2,"repeated_settings_open_close_does_not_accumulate_gdi_objects");
     DeleteObject(fontHandle);fontHandle=NULL;DeleteObject(settingsBrush);settingsBrush=NULL;
 }
+static void TimingGraphTests(){
+    namespace l=latency;
+    auto savedSelection=sensorSelection;
+    const bool savedCapture=captureEnabled,savedVisible=panelVisible,savedGraphs=drawGraphs,savedCompact=compactStyle;
+    const int savedScope=graphScope,savedStyle=graphStyle,savedFont=fontSize,savedScroll=scrollRow,savedHeight=panelHeight;
+    HWND savedPanel=panel;panel=nullptr;
+    auto savedSensors=std::move(sensors);auto savedHistory=std::move(history);
+    captureEnabled=panelVisible=drawGraphs=compactStyle=true;graphScope=graphStyle=0;fontSize=26;
+    for(int id=80;id<=86;++id)sensorSelection[L"IndependentFrame_"+std::to_wstring(id)]=false;
+    for(int i=0;i<l::Count;++i)sensorSelection[L"Timing_"+std::to_wstring(i)]=true;
+    ConfigureTiming();
+    const unsigned options=l::options();
+    Sensor hardware{};hardware.source=0x80;hardware.key=L"test-hardware";hardware.selected=hardware.valid=true;hardware.value=50;
+    Sensor fps{};fps.source=0x50;Sensor frametime{};frametime.source=0x51;
+    Check(HasMonitorGraph(fps)&&HasMonitorGraph(frametime)&&!HasMonitorGraph(hardware),"timing_graph_scope_keeps_hardware_numeric");
+    bool all=true;
+    for(const auto& row:latencyMenu)all=all&&HasMonitorGraph(row);
+    Check(all,"all_27_timing_metrics_in_default_graph_scope");
+    graphScope=1;Check(HasMonitorGraph(hardware),"all_sensor_graph_scope_unchanged");graphScope=0;
+    for(int sample=0;sample<65;++sample){
+        const auto now=GetTickCount64();
+        for(int i=0;i<l::Count;++i)l::put(i,float(i+sample%13),now);
+        if(sample==50)l::updated[l::PC]=0;
+        std::vector<Sensor> next{hardware};PublishSensors(next);
+    }
+    bool bounded=true;
+    for(const auto& row:latencyMenu){
+        auto it=history.find(row.key);
+        bounded=bounded&&it!=history.end()&&it->second.size()==60&&it->second.capacity()==60&&it->second.back()==float(row.source-l::first+64%13);
+    }
+    Check(bounded&&!history.count(hardware.key),"timing_histories_bounded_and_only_for_graphs");
+    Check(isnan(history[L"Timing_4"][45])&&history[L"Timing_4"][44]>0&&history[L"Timing_4"][46]>0,"missing_pc_latency_preserves_gap");
+    Check(l::options()==options,"graph_history_does_not_change_capture_options");
+    drawGraphs=false;std::vector<Sensor> next{hardware};PublishSensors(next);
+    Check(history[L"Timing_4"].size()==60&&history[L"Timing_4"].back()==float(l::PC+64%13),"graphs_disabled_skip_collection");
+    drawGraphs=true;panelVisible=false;next={hardware};PublishSensors(next);
+    Check(history[L"Timing_4"].size()==60,"hidden_overlay_skips_timing_history");
+    panelVisible=true;next.clear();PublishSensors(next);
+    // Render one real timing plot per scroll position on a small offscreen Windows DIB.
+    HDC dc=CreateCompatibleDC(nullptr);BITMAPINFO info={};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=700;info.bmiHeader.biHeight=-112;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    void* bits=nullptr;HBITMAP bitmap=dc?CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0):nullptr;
+    bool rendered=dc&&bitmap;
+    if(rendered){
+        auto old=SelectObject(dc,bitmap);
+        auto savedOsd=osdFont,savedValue=graphValueFont;
+        osdFont=CreateFontW(-26,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Consolas");
+        graphValueFont=CreateFontW(-33,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Consolas");
+        RECT rect={0,0,700,112};
+        auto pixelsInCurve=[&](){
+            int count=0;for(int y=34;y<67;++y)for(int x=0;x<330;++x)if(GetPixel(dc,x,y)==RGB(195,125,150))++count;return count;
+        };
+        for(int i=0;i<l::Count;++i){scrollRow=i;PatBlt(dc,0,0,700,112,BLACKNESS);PaintCompact(dc,rect);rendered=rendered&&pixelsInCurve()>30;}
+        scrollRow=l::Count+100;PatBlt(dc,0,0,700,112,BLACKNESS);PaintCompact(dc,rect);
+        Check(scrollRow==l::Count-1&&pixelsInCurve()>30,"timing_graph_scroll_clamps_to_last_plot");
+        DeleteObject(osdFont);DeleteObject(graphValueFont);osdFont=savedOsd;graphValueFont=savedValue;
+        SelectObject(dc,old);
+    }
+    if(bitmap)DeleteObject(bitmap);if(dc)DeleteDC(dc);
+    Check(rendered,"all_27_timing_graphs_render_in_compact_overlay");
+    sensorSelection[L"Timing_4"]=false;ConfigureTiming();
+    Check(!history.count(L"Timing_4")&&!(l::mask&l::bit(l::PC)),"deselection_releases_timing_history");
+    sensorSelection=std::move(savedSelection);ConfigureTiming();
+    sensors=std::move(savedSensors);history=std::move(savedHistory);
+    captureEnabled=savedCapture;panelVisible=savedVisible;drawGraphs=savedGraphs;compactStyle=savedCompact;
+    graphScope=savedScope;graphStyle=savedStyle;fontSize=savedFont;scrollRow=savedScroll;panelHeight=savedHeight;panel=savedPanel;
+}
 int wmain(int argc,wchar_t** argv){
     if(argc>1&&!wcscmp(argv[1],L"--probe-child")){Sleep(30000);return 0;}
     SetProcessDPIAware();appInstance=GetModuleHandleW(NULL);GetModuleFileNameW(NULL,folder,MAX_PATH);*wcsrchr(folder,L'\\')=0;
@@ -683,6 +751,6 @@ int wmain(int argc,wchar_t** argv){
         Check(l::latest[l::PC]==7.25,"pc_only_quoted_fallback");
         l::configure(0);streams.clear();activeStream={};frameTimes.clear();totalFrames=0;totalMs=0;
     }
-    PolicyTests();DisplayTests();ProcessTests();ForegroundRuleTests();FrameTests();UiTests();
+    PolicyTests();DisplayTests();ProcessTests();ForegroundRuleTests();FrameTests();UiTests();TimingGraphTests();
     fprintf(results,"SUMMARY passed=%u failed=%u\n",passed,failed);fclose(results);printf("passed=%u failed=%u\n",passed,failed);return failed?1:0;
 }

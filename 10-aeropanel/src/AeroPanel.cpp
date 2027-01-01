@@ -105,6 +105,13 @@ static bool SensorSelected(const std::wstring& key,bool fallback){
     return selected;
 }
 static int graphStyle=0,graphScope=0;
+static bool IsTimingSource(DWORD source){
+    return source>=latency::first&&source<latency::first+latency::Count;
+}
+static bool HasMonitorGraph(const Sensor& sensor){
+    return drawGraphs&&(!compactStyle||graphScope==1||sensor.source==0x50||
+        sensor.source==0x51||IsTimingSource(sensor.source));
+}
 static std::vector<Sensor> latencyMenu;
 static int requestedHeight=420;
 static bool needSharedSensors=true;
@@ -152,8 +159,8 @@ static void PublishSensors(std::vector<Sensor>& next){
     if(panelVisible&&latency::mask){
         int rows=0,graphs=0;
         for(auto& row:sensors)if(row.selected){
-            if(compactStyle&&drawGraphs&&(graphScope==1||row.source==80||row.source==81))++graphs;
-            else if(row.source>=latency::first||!compactStyle)++rows;
+            if(compactStyle&&HasMonitorGraph(row))++graphs;
+            else if(IsTimingSource(row.source)||!compactStyle)++rows;
         }
         int height=compactStyle?(rows+6)*(fontSize+5)+graphs*(fontSize+5+std::max(44,fontSize*2)):120+27*rows;
         int target=std::min(GetSystemMetrics(SM_CYSCREEN),std::max(requestedHeight,height));
@@ -161,7 +168,7 @@ static void PublishSensors(std::vector<Sensor>& next){
     }
     next.clear();
     for(const Sensor& sensor:sensors)if(sensor.selected){
-        if(!panelVisible||!drawGraphs||(compactStyle&&graphScope!=1&&sensor.source!=0x50&&sensor.source!=0x51))continue;
+        if(!panelVisible||!HasMonitorGraph(sensor))continue;
         auto& values=history[sensor.key];
         if(values.empty())values.reserve(60);
         if(values.size()==60)values.erase(values.begin());
@@ -478,9 +485,10 @@ static void DrawCurve(HDC dc,const Sensor& sensor,int x,int y,int width,int heig
 static void PaintCompact(HDC dc,RECT rect) {
     HFONT old=(HFONT)SelectObject(dc,osdFont);SetBkMode(dc,TRANSPARENT);
     std::map<int,std::vector<const Sensor*>> groups;
-    auto hasGraph=[&](const Sensor& s){return drawGraphs&&(graphScope==1||s.source==0x50||s.source==0x51);};
-    int extra=11000;
-    for(const Sensor& s:sensors)if(s.selected&&!hasGraph(s)){int group=extra++;
+    int extra=11000,plots=0;
+    for(const Sensor& s:sensors)if(s.selected){
+        if(HasMonitorGraph(s)){++plots;continue;}
+        int group=extra++;
         DWORD gpu=s.gpu==0xFFFFFFFF?0:s.gpu;
         if(gpu<64){
             if(s.source==0||s.source==0x30||s.source==0x33||s.source==0x20||s.source==0x61||s.source==0x40)group=(int)gpu*2;
@@ -492,8 +500,8 @@ static void PaintCompact(HDC dc,RECT rect) {
         groups[group].push_back(&s);
     }
     int row=0,y=0,line=fontSize+5;
+    scrollRow=Clamp(scrollRow,0,std::max(0,(int)groups.size()+plots-1));
     if(latency::mask&&!groups.empty()){
-        int plots=0;for(auto& sensor:sensors)if(sensor.selected&&hasGraph(sensor))++plots;
         int available=rect.bottom-plots*std::max(44,fontSize*5/4+10);
         int lines=(int)groups.size()+plots+!statusText.empty();
         line=Clamp(available/lines,fontSize,fontSize+5);
@@ -524,8 +532,9 @@ static void PaintCompact(HDC dc,RECT rect) {
     }
     if(!statusText.empty()){OutlinedText(dc,0,y,statusText,RGB(255,145,0));y+=line;}
     if(groups.empty()&&statusText.empty()&&!drawGraphs)OutlinedText(dc,0,y,L"右键选传感器",RGB(255,145,0));
-    if(drawGraphs)for(const Sensor& s:sensors)if(s.selected&&hasGraph(s)&&y+line+42<=rect.bottom){
+    if(drawGraphs)for(const Sensor& s:sensors)if(s.selected&&HasMonitorGraph(s)){
         if(row++<scrollRow)continue;
+        if(y+line+std::max(44,fontSize+(fontSize+2)/4+8)>rect.bottom)break;
         std::wstring graphTitle=s.source==0x50?L"FPS":s.source==0x51?L"Display Frametime":s.name;
         if(s.source==0x50){auto api=FrameApiLabel();if(api!=L"FPS")graphTitle+=L" · "+api;}
         OutlinedText(dc,0,y,graphTitle,RGB(195,125,150));
@@ -557,7 +566,7 @@ static void PaintPanel(HDC dc,RECT rect) {
         RECT nameRect={10,y,panelWidth-245,y+25};DrawTextW(dc,s.name.c_str(),(int)s.name.size(),&nameRect,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
         wchar_t number[100];if(s.source==0xA001)wcscpy(number,ValueText(s).c_str());else if(s.valid)swprintf(number,100,L"%.2f %ls",s.value,s.units.c_str());else wcscpy(number,L"N/A");
         TextOutW(dc,panelWidth-235,y,number,(int)wcslen(number));
-        if(drawGraphs)DrawCurve(dc,s,panelWidth-100,y,90,23,RGB(80,180,240));y+=27;++shown;
+        if(HasMonitorGraph(s))DrawCurve(dc,s,panelWidth-100,y,90,23,RGB(80,180,240));y+=27;++shown;
     }
     if(!shown&&statusText.empty()){const wchar_t* msg=L"右键选传感器";TextOutW(dc,10,70,msg,(int)wcslen(msg));}
     SetTextColor(dc,RGB(140,150,160));const wchar_t* hint=L"右键设置 · 滚轮浏览";TextOutW(dc,10,rect.bottom-19,hint,(int)wcslen(hint));
@@ -1025,7 +1034,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SendMessageW(c,CB_SETCURSEL,Clamp(Setting(L"GraphStyle",0),0,2),0);
         SettingControl(h,L"STATIC",L"图表项目",41,344,148,110,24);
         c=SettingControl(h,L"COMBOBOX",L"",31,468,144,238,180,CBS_DROPDOWNLIST|WS_VSCROLL);
-        SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"FPS / Frametime");SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"已选传感器");
+        SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"FPS / Frametime / Latency");SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"已选传感器");
         SendMessageW(c,CB_SETCURSEL,Clamp(Setting(L"GraphScope",0),0,1),0);
         SettingControl(h,L"STATIC",L"OSD 字号",42,344,186,110,24);
         c=SettingControl(h,L"EDIT",std::to_wstring(fontSize).c_str(),32,468,182,85,26,WS_BORDER|ES_NUMBER);
@@ -1333,7 +1342,7 @@ static void ShowMenu(){
     if(id==7){transparentBackground=!transparentBackground;SetLocal(L"Transparent",transparentBackground);ApplyAppearance();}
     if(id==8){clickThrough=!clickThrough;SetLocal(L"ClickThrough",clickThrough);ApplyAppearance();}
     if(id==9){compactStyle=!compactStyle;scrollRow=0;SetLocal(L"CompactStyle",compactStyle);}
-    if(id==12){drawGraphs=!drawGraphs;SetLocal(L"Graphs",drawGraphs);}
+    if(id==12){drawGraphs=!drawGraphs;if(!drawGraphs)history.clear();scrollRow=0;SetLocal(L"Graphs",drawGraphs);}
     if(id==10||id==11){fontSize=Clamp(fontSize+(id==10?2:-2),12,36);SetLocal(L"FontSize",fontSize);ApplyAppearance();}
     if(id>=20&&id<=23){MONITORINFO info={sizeof(info)};if(GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&info)){
         xPos=id%2?std::max(info.rcWork.left,info.rcWork.right-panelWidth):info.rcWork.left;
@@ -1373,7 +1382,8 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP+18:ToggleOverlay();return 0;
     case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
     case WM_MOUSEWHEEL:{int delta=(short)HIWORD(w);int count=0;for(const Sensor& s:sensors)if(s.selected)++count;
-        scrollRow=Clamp(scrollRow+(delta>0?-3:3),0,std::max(0,count-1));RefreshPanel();return 0;}
+        const int step=compactStyle&&drawGraphs?1:3;
+        scrollRow=Clamp(scrollRow+(delta>0?-step:step),0,std::max(0,count-1));RefreshPanel();return 0;}
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);if(!transparentBackground){RECT r;GetClientRect(h,&r);PaintPanel(dc,r);}EndPaint(h,&ps);if(transparentBackground)RefreshPanel();return 0;}
     case WM_DISPLAYCHANGE:RestorePosition();RefreshPanel();resolutionui::DisplayChanged();return 0;
