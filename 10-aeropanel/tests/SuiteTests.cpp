@@ -262,6 +262,29 @@ static void ForegroundRuleTests(){
     display={};
 }
 static void FrameTests(){
+    {
+        RecentFrames recent;
+        Check(recent.empty(),"recent_history_starts_empty");
+        for(int i=0;i<4;i++)recent.push_back({double(i+1),(ULONGLONG)i,float(i+2)});
+        recent.pop_front();recent.pop_front();
+        for(int i=4;i<10;i++)recent.push_back({double(i+1),(ULONGLONG)i,float(i+2)});
+        bool correct=recent.size()==8;
+        for(size_t i=0;i<recent.size();i++)correct&=recent[i].tick==i+2&&recent[i].ms==i+3&&recent[i].displayMs==i+4;
+        Check(correct,"recent_history_wrap_and_growth_preserve_order");
+        for(int i=10;i<600;i++)recent.push_back({double(i+1),(ULONGLONG)i,float(i+2)});
+        correct=recent.size()==512;
+        for(size_t i=0;i<recent.size();i++)correct&=recent[i].tick==i+88&&recent[i].ms==i+89&&recent[i].displayMs==i+90;
+        Check(correct,"recent_history_retains_exact_last_512_frames");
+        while(!recent.empty())recent.pop_front();recent.push_back({8,700,9});
+        Check(recent.size()==1&&recent.front().tick==700&&recent.front().ms==8,"recent_history_reuse_after_empty");
+        FrameStream stream;FrameKey key={999999,"expiry-fixture"};
+        ULONGLONG now=GetTickCount64();stream.recent.push_back({4,now-3000,6});stream.recent.push_back({5,now-500,7});
+        StoreFrame(key,stream,8,9);
+        Check(stream.recent.size()==2&&stream.recent.front().ms==5&&stream.recent[1].displayMs==9,"recent_history_prunes_expired_samples");
+        frameTimes.push_back(4);streams[key]=std::move(stream);csvPending.assign(16384,'x');errorPending.assign(2048,'x');
+        StopFrames();
+        Check(frameTimes.empty()&&streams.empty()&&csvPending.empty()&&errorPending.empty(),"capture_cleanup_without_live_collector_releases_history");
+    }
     fpsProcess=GetCurrentProcess();frameTimes.clear();streams.clear();activeStream={42,"chain"};fpsTarget=42;lastFrameTick=GetTickCount64();
     std::vector<double> original;for(int i=0;i<4096;++i){double ms=1.0+(i*73%509)/11.0;frameTimes.push_back(ms);original.push_back(ms);}
     std::sort(original.begin(),original.end(),std::greater<double>());

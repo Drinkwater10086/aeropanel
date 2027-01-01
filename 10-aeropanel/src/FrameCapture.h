@@ -18,13 +18,36 @@ static ULONGLONG lastFrameTick=0,captureStarted=0;
 static bool captureSilenceLogged=false, presentSessionPending=false;
 static std::wstring fpsStatus=L"FPS · 启动中";
 struct RecentFrame{
-    ULONGLONG tick;float ms,displayMs;
+    ULONGLONG tick=0;float ms=0,displayMs=0;
+    RecentFrame()=default;
     RecentFrame(double v,ULONGLONG t,float d=0):tick(t),ms((float)v),displayMs(d){}
+};
+// Most candidate streams are sparse. Allocate only the history they need and
+// reuse slots once they reach the existing 512-frame limit.
+class RecentFrames {
+    static constexpr size_t limit=512;
+    std::vector<RecentFrame> entries;
+    size_t head=0,count=0;
+public:
+    size_t size()const{return count;}
+    bool empty()const{return count==0;}
+    const RecentFrame& operator[](size_t i)const{return entries[(head+i)&(entries.size()-1)];}
+    const RecentFrame& front()const{return (*this)[0];}
+    void pop_front(){if(count){head=(head+1)&(entries.size()-1);--count;}}
+    void push_back(const RecentFrame& frame){
+        if(count==limit){entries[head]=frame;head=(head+1)&(limit-1);return;}
+        if(count==entries.size()){
+            std::vector<RecentFrame> grown(count?count*2:4);
+            for(size_t i=0;i<count;++i)grown[i]=(*this)[i];
+            entries.swap(grown);head=0;
+        }
+        entries[(head+count)&(entries.size()-1)]=frame;++count;
+    }
 };
 #include "Latency.h"
 static unsigned runningOptions=0;
 static DWORD runningFilter=0;
-struct FrameStream{std::wstring name,runtime;std::deque<RecentFrame> recent;ULONGLONG last=0;};
+struct FrameStream{std::wstring name,runtime;RecentFrames recent;ULONGLONG last=0;};
 using FrameKey=std::pair<DWORD,std::string>;
 static std::map<FrameKey,FrameStream> streams;
 static FrameKey activeStream={0,""};
@@ -104,7 +127,8 @@ static std::wstring FrameApiLabel(){
 static double FrameValue(DWORD id){
     if(!fpsProcess||frameTimes.empty()||GetTickCount64()-lastFrameTick>2500)return HUGE_VAL;
     if(id==0x50||id==0x51){ULONGLONG now=GetTickCount64();double recent=0;unsigned count=0;auto found=streams.find(activeStream);
-        if(found!=streams.end())for(const auto& f:found->second.recent)if(now-f.tick<=1200){
+        if(found!=streams.end())for(size_t i=0;i<found->second.recent.size();++i){
+            const auto& f=found->second.recent[i];if(now-f.tick>1200)continue;
             const double interval=id==0x51?f.displayMs:f.ms;
             if(interval>0){recent+=interval;++count;}
         }
@@ -152,14 +176,15 @@ static void SelectFrameStream(){
     const auto& stream=streams[best];
     if(best!=activeStream){latency::reset();activeStream=best;fpsTarget=best.first;fpsTargetName=stream.name;
         frameTimes.clear();totalMs=0;totalFrames=0;
-        for(const auto& f:stream.recent){frameTimes.push_back(f.ms);totalMs+=f.ms;++totalFrames;}
+        for(size_t i=0;i<stream.recent.size();++i){const auto& f=stream.recent[i];frameTimes.push_back(f.ms);totalMs+=f.ms;++totalFrames;}
         lastFrameTick=stream.last;std::wstring log=L"FPS target selected: "+fpsTargetName+L" PID="+std::to_wstring(fpsTarget);Log(log.c_str());
     }
     fpsStatus=L"FPS: "+stream.name+L" · "+std::to_wstring(totalFrames)+L" frames";
 }
 static void StoreFrame(const FrameKey& key,FrameStream& stream,double ms,float displayMs=0){
-    ULONGLONG tick=GetTickCount64();stream.last=tick;stream.recent.push_back({ms,tick,displayMs});
-    while(stream.recent.size()>512||(!stream.recent.empty()&&tick-stream.recent.front().tick>2000))stream.recent.pop_front();
+    ULONGLONG tick=GetTickCount64();stream.last=tick;
+    while(!stream.recent.empty()&&tick-stream.recent.front().tick>2000)stream.recent.pop_front();
+    stream.recent.push_back({ms,tick,displayMs});
     if(key==activeStream){frameTimes.push_back(ms);if(frameTimes.size()>4096)frameTimes.pop_front();totalMs+=ms;++totalFrames;lastFrameTick=tick;}
 }
 static void ReadRawPresent(const std::string& line){
@@ -268,8 +293,14 @@ static void ParseFrameLine(std::string_view line){
     if(pinned&&pid!=pinned)return;
     double ms=FrameNumber(fields[1]);if(!(ms>0&&ms<10000&&isfinite(ms)))return;
     static FrameKey key;key.first=pid;if(key.second!=fields[3])key.second=fields[3];
-    if(streams.size()>=128&&streams.find(key)==streams.end())return;
-    auto& stream=streams[key];
+    FrameStream* target=nullptr;
+    if(streams.size()<128)target=&streams[key];
+    else{
+        auto found=streams.find(key);
+        if(found==streams.end())return;
+        target=&found->second;
+    }
+    auto& stream=*target;
     if(runtimeColumn>=0){
         const wchar_t* runtime=fields[4]=="DXGI"?L"DXGI":fields[4]=="D3D9"?L"D3D9":L"";
         if(stream.runtime!=runtime)stream.runtime=runtime;
@@ -301,6 +332,11 @@ static void ParseFrameLine(std::string_view line){
             if(result.ec==std::errc{} && result.ptr==stop)latency::put(latency::PC,value,stream.last);
         }else latency::sample(line,stream.last,(float)ms,droppedColumn>=0&&fields[6]!="0");
     }
+}
+// Also release retained buffers after a failed collector, even when no process remains.
+static void ReleaseFrameBuffers(){
+    std::deque<double>().swap(frameTimes);streams.clear();activeStream={0,""};
+    std::string().swap(csvPending);std::string().swap(errorPending);
 }
 static void ReadFrames(){
     ReadApi();
@@ -344,6 +380,7 @@ static void ReadFrames(){
         if(fpsErrorPipe)CloseHandle(fpsErrorPipe);fpsErrorPipe=NULL;if(fpsJob)CloseHandle(fpsJob);fpsJob=NULL;
         fpsStatus=L"FPS 采集器退出，代码 "+std::to_wstring(code);
         if(!lastCaptureError.empty())fpsStatus+=L"："+Wide(lastCaptureError.c_str(),lastCaptureError.size());Log(fpsStatus.c_str());
+        ReleaseFrameBuffers();
     }
 }
 static std::wstring PresentMonPath(){return std::wstring(folder)+(runningOptions?L"\\runtime\\PresentMonLatency.exe":L"\\runtime\\PresentMon.exe");}
@@ -365,11 +402,11 @@ static void StopFrames(){
         if(presentSessionPending)Log((L"PresentMon ETW session stop failed: "+session+
             L" Windows error "+std::to_wstring(result)).c_str());
     }
-    if(!fpsProcess)return;
+    if(!fpsProcess){ReleaseFrameBuffers();return;}
     if(WaitForSingleObject(fpsProcess,3000)==WAIT_TIMEOUT)TerminateProcess(fpsProcess,0);
     CloseHandle(fpsProcess);fpsProcess=NULL;if(fpsPipe)CloseHandle(fpsPipe);fpsPipe=NULL;
     if(fpsErrorPipe)CloseHandle(fpsErrorPipe);fpsErrorPipe=NULL;if(fpsJob)CloseHandle(fpsJob);fpsJob=NULL;
-    frameTimes.clear();streams.clear();activeStream={0,""};fpsStatus=L"FPS · 已关闭";
+    ReleaseFrameBuffers();fpsStatus=L"FPS · 已关闭";
 }
 static void StartFrames(){
     unsigned requested=latency::options();
