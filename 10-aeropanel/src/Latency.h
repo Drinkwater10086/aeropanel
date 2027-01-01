@@ -15,12 +15,12 @@ static constexpr const char* names[]={
  "MsBetweenAppStart","MsCPUBusy","MsCPUWait","MsGPULatency","MsGPUTime","MsGPUBusy","MsGPUWait",
  "MsAnimationError","MsFlipDelay","MsAllInputToPhotonLatency","MsClickToPhotonLatency","MsInstrumentedLatency"};
 static constexpr const wchar_t* labels[]={
- L"模拟帧间隔",L"Present API",L"提交至渲染完成",L"提交至显示",L"PC 延迟（需游戏支持）",
- L"CPU 帧时间",L"CPU Busy",L"CPU Wait",L"GPU 启动延迟",L"GPU Time",L"GPU Busy",L"GPU Wait",
- L"动画时间误差",L"Flip Delay",L"键鼠输入至显示",L"点击至显示",L"标记帧至显示",
- L"显示延迟（估算）",L"渲染完成至显示（估算）",L"提交后等 GPU（估算）",
- L"显示延迟均值",L"显示延迟 P95",L"显示延迟 P99",L"显示延迟标准差",
- L"鼠标事件间隔",L"键盘事件间隔",L"提交时待显示帧（估算）"};
+ L"Sim Interval",L"Present API",L"Present → Render",L"Present → Display",L"PC Latency",
+ L"CPU Frame Time",L"CPU Busy",L"CPU Wait",L"GPU Start Latency",L"GPU Time",L"GPU Busy",L"GPU Wait",
+ L"Animation Error",L"Flip Delay",L"Input → Display",L"Click → Display",L"Marker → Display",
+ L"Display Latency Est.",L"Render → Display Est.",L"Present → GPU Est.",
+ L"Display Est. Avg",L"Display Est. P95",L"Display Est. P99",L"Display Est. SD",
+ L"Mouse Interval",L"Key Interval",L"Pending Frames Est."};
 static_assert(sizeof(labels)/sizeof(*labels)==Count&&sizeof(names)/sizeof(*names)==Display);
 static unsigned mask=0,needed=0;
 static bool wantFrames=true;

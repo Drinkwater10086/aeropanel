@@ -363,6 +363,10 @@ static void UiTests(){
     if(iconInfo.hbmColor)DeleteObject(iconInfo.hbmColor);if(iconInfo.hbmMask)DeleteObject(iconInfo.hbmMask);if(icon)DestroyIcon(icon);
     picker=CreateWindowExW(0,wc.lpszClassName,L"Suite test",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,0,0,750,700,NULL,NULL,appInstance,NULL);
     Check(picker&&GetDlgItem(picker,80)&&GetDlgItem(picker,81)&&GetDlgItem(picker,115),"two_sections_created_in_same_window");
+    Check(SendMessageW(sensorList,LB_FINDSTRINGEXACT,(WPARAM)-1,(LPARAM)L"GPU Temp · °C")!=LB_ERR,"hardware_sensor_short_label");
+    Check(SendMessageW(sensorList,LB_FINDSTRINGEXACT,(WPARAM)-1,(LPARAM)L"Avg FPS")!=LB_ERR&&SendMessageW(sensorList,LB_FINDSTRINGEXACT,(WPARAM)-1,(LPARAM)L"Avg FPS · FPS")==LB_ERR,"fps_units_not_duplicated");
+    Check(SendMessageW(sensorList,LB_FINDSTRINGEXACT,(WPARAM)-1,(LPARAM)L"PC Latency · ms · 需游戏支持")!=LB_ERR,"pc_latency_support_hint");
+    Check(SendMessageW(sensorList,LB_FINDSTRINGEXACT,(WPARAM)-1,(LPARAM)L"Display Latency Est. · ms")!=LB_ERR,"estimated_latency_label");
     for(int width : {720,1200}){
         SetWindowPos(picker,NULL,0,0,width,700,SWP_NOZORDER|SWP_NOACTIVATE);
         HWND dependency=GetDlgItem(picker,51),update=GetDlgItem(picker,52);

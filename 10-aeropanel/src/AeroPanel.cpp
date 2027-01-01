@@ -53,7 +53,7 @@ static void RefreshPanel();
 static void ShowMenu();
 static ULONGLONG quitAt=0;
 static std::wstring statusText;
-static std::wstring hardwareCaption=L"AEROPANEL / 硬件数据：LibreHardwareMonitor";
+static std::wstring hardwareCaption=L"Source: LibreHardwareMonitor";
 struct Sensor {
     std::wstring name,units;
     std::wstring key;
@@ -112,7 +112,7 @@ static void ConfigureTiming(){
     unsigned selected=0;latencyMenu.clear();
     for(int i=0;i<latency::Count;i++){
         Sensor s{};s.source=latency::first+i;s.gpu=0xffffffff;
-        s.name=latency::labels[i];s.units=i==latency::Outstanding?L"帧":L"ms";
+        s.name=latency::labels[i];s.units=i==latency::Outstanding?L"frames":L"ms";
         s.key=L"Timing_"+std::to_wstring(i);
         s.selected=SensorSelected(s.key,false);
         if(s.selected)selected|=latency::bit(i);
@@ -126,7 +126,7 @@ static void ConfigureTiming(){
 }
 static void RestorePosition();
 static void PublishSensors(std::vector<Sensor>& next){
-    const wchar_t* names[]={L"Framerate",L"Display Frametime",L"Minimum FPS",L"Average FPS",L"Maximum FPS",L"1% low FPS",L"0.1% low FPS"};
+    const wchar_t* names[]={L"FPS",L"Display Frametime",L"Min FPS",L"Avg FPS",L"Max FPS",L"1% Low",L"0.1% Low"};
 
     for(DWORD id=0x50;id<=0x56;++id){
         bool found=false;for(const auto& sensor:next)if(sensor.source==id){found=true;break;}
@@ -234,20 +234,20 @@ static bool sharedVoltage=false;
 static bool ReadSensors() {
     struct Field {DWORD source,gpu;const char* legacyName;const wchar_t* label;const wchar_t* unit;bool defaultSelected;};
     static const Field fields[]={
-        {0x00,1,"GPU2 temperature",L"GPU 温度",L"°C",true},
-        {0x30,1,"GPU2 usage",L"GPU 占用率",L"%",true},
-        {0x33,1,"GPU2 VID usage",L"GPU 视频引擎占用率",L"%",false},
-        {0x31,1,"GPU2 memory usage",L"显存用量",L"MB",true},
-        {0x20,1,"GPU2 core clock",L"GPU 核心频率",L"MHz",true},
-        {0x22,1,"GPU2 memory clock",L"显存频率",L"MHz",true},
-        {0x61,1,"GPU2 power",L"GPU 功耗",L"W",true},
-        {0x40,1,"GPU2 voltage",L"GPU 核心电压",L"V",true},
-        {0x80,0xFFFFFFFF,"CPU temperature",L"CPU 温度",L"°C",true},
-        {0x90,0xFFFFFFFF,"CPU usage",L"CPU 占用率",L"%",true},
-        {0xA0,0xFFFFFFFF,"CPU clock",L"CPU 平均核心频率",L"MHz",true},
-        {0x100,0xFFFFFFFF,"CPU power",L"CPU 封装功耗",L"W",true},
-        {0x91,0,"RAM usage",L"物理内存用量",L"MB",true},
-        {0xA001,0xFFFFFFFF,nullptr,L"CPU 电压",L"V",false},
+        {0x00,1,"GPU2 temperature",L"GPU Temp",L"°C",true},
+        {0x30,1,"GPU2 usage",L"GPU Load",L"%",true},
+        {0x33,1,"GPU2 VID usage",L"GPU Video Load",L"%",false},
+        {0x31,1,"GPU2 memory usage",L"VRAM Used",L"MB",true},
+        {0x20,1,"GPU2 core clock",L"GPU Clock",L"MHz",true},
+        {0x22,1,"GPU2 memory clock",L"VRAM Clock",L"MHz",true},
+        {0x61,1,"GPU2 power",L"GPU Power",L"W",true},
+        {0x40,1,"GPU2 voltage",L"GPU Voltage",L"V",true},
+        {0x80,0xFFFFFFFF,"CPU temperature",L"CPU Temp",L"°C",true},
+        {0x90,0xFFFFFFFF,"CPU usage",L"CPU Load",L"%",true},
+        {0xA0,0xFFFFFFFF,"CPU clock",L"CPU Avg Clock",L"MHz",true},
+        {0x100,0xFFFFFFFF,"CPU power",L"CPU Package Power",L"W",true},
+        {0x91,0,"RAM usage",L"RAM Used",L"MB",true},
+        {0xA001,0xFFFFFFFF,nullptr,L"CPU Voltage",L"V",false},
     };
     static_assert(sizeof(fields)/sizeof(fields[0])==hardwareFieldCount);
     static std::vector<Sensor> next;
@@ -297,7 +297,7 @@ static bool ReadSensors() {
         if(i<13&&s.selected&&!useShared)missing|=1u<<i;
         if(i==13&&!cpuRail.empty())s.name+=L" · "+cpuRail;
         if(i==7&&!useShared&&!gpuRail.empty())s.name+=L" · "+gpuRail;
-        if(useShared&&i==10)s.name=L"CPU 报告频率";
+        if(useShared&&i==10)s.name=L"CPU Reported Clock";
         s.value=useShared?afterburner[i]:hardwareValues[i];s.valid=(useShared||fresh)&&isfinite(s.value);
         next.push_back(std::move(s));
     }
@@ -310,19 +310,19 @@ static bool ReadSensors() {
     if(previous!=available||previousMissing!=missing||wasPaused!=pauseGpu){
         wasPaused=pauseGpu;
         previous=available;previousMissing=missing;
-        hardwareCaption=L"AEROPANEL / 硬件数据：";
-        hardwareCaption+=!available&&!pendingHardware?L"Windows":pauseGpu&&pendingHardware?L"MSI Afterburner + LHM（GPU 稍后重试）":pauseGpu?L"MSI Afterburner（缺失项稍后重试）":!available?L"LibreHardwareMonitor":missing?L"MSI Afterburner + LHM 补充":L"MSI Afterburner";
+        hardwareCaption=L"Source: ";
+        hardwareCaption+=!available&&!pendingHardware?L"Windows":pauseGpu&&pendingHardware?L"MSI Afterburner + LHM · GPU 重试":pauseGpu?L"MSI Afterburner · 缺项重试":!available?L"LibreHardwareMonitor":missing?L"MSI Afterburner + LHM":L"MSI Afterburner";
         std::wstring msg=L"Hardware source: "+hardwareCaption+L" | LHM requested:";
         for(unsigned i=0;i<13;++i)if(missing&(1u<<i))msg+=L" "+std::wstring(fields[i].label);
         Log(msg.c_str());
         if(picker&&GetDlgItem(picker,15))SetDlgItemTextW(picker,15,hardwareCaption.c_str());
     }
-    statusText=afterburnerReady||fresh||!panelVisible?L"":L"LibreHardwareMonitor：等待硬件读数";
+    statusText=afterburnerReady||fresh||!panelVisible?L"":L"LHM · 等待读数";
     PublishSensors(next);return fresh;
 }
 static void SourceMenu(HWND h){
     HMENU root=CreatePopupMenu();
-    const wchar_t* labels[]={L"显卡",L"CPU 电压",L"GPU 电压"};
+    const wchar_t* labels[]={L"GPU",L"CPU Voltage",L"GPU Voltage"};
     auto options=std::vector<SourceList>(sourcesUI,sourcesUI+3);
     for(int i=0;i<3;i++){
         auto sub=CreatePopupMenu();
@@ -340,7 +340,7 @@ static void SourceMenu(HWND h){
     }
     AppendMenuW(root,MF_GRAYED,0,(L"CPU： "+(cpuVoltageEnabled?(cpuRail.empty()?L"N/A":cpuRail):L"已关闭")).c_str());
     AppendMenuW(root,MF_GRAYED,0,(L"GPU： "+(sharedVoltage?std::wstring(L"MSI Afterburner"):gpuRail.empty()?std::wstring(L"N/A"):gpuRail)).c_str());
-    AppendMenuW(root,MF_GRAYED,0,L"选择后立即保存 · VID 为请求电压");
+    AppendMenuW(root,MF_GRAYED,0,L"自动保存 · VID 为请求电压");
     RECT r{};GetWindowRect(GetDlgItem(h,54),&r);
     int id=TrackPopupMenu(root,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,h,NULL);
     DestroyMenu(root);
@@ -434,7 +434,7 @@ static bool ShouldSuggestFrameIssue(){
     return !fpsProcess||(captureStarted&&GetTickCount64()-captureStarted>=8000);
 }
 static std::wstring FrameSettingsStatus(){
-    return fpsStatus+(ShouldSuggestFrameIssue()?L"\n若持续无帧率，请从托盘菜单提交 GitHub Issue。":L"");
+    return fpsStatus+(ShouldSuggestFrameIssue()?L"\n持续 N/A 可从托盘反馈。":L"");
 }
 static void DrawCurve(HDC dc,const Sensor& sensor,int x,int y,int width,int height,COLORREF color,int styleOverride=-1) {
     auto it=history.find(sensor.key);size_t valid=0;
@@ -443,7 +443,7 @@ static void DrawCurve(HDC dc,const Sensor& sensor,int x,int y,int width,int heig
     const bool suggestIssue=sensor.source==0x50&&!sensor.valid&&ShouldSuggestFrameIssue();
     if(!valid||suggestIssue){
         HFONT f=(HFONT)SelectObject(dc,fontHandle);
-        OutlinedText(dc,x+5,y+5,suggestIssue?L"无帧率 · 托盘反馈":L"等待有效数据",RGB(165,165,165));
+        OutlinedText(dc,x+5,y+5,suggestIssue?L"N/A · 托盘反馈":L"N/A",RGB(165,165,165));
         SelectObject(dc,f);
         return;
     }
@@ -523,10 +523,10 @@ static void PaintCompact(HDC dc,RECT rect) {
         }y+=line;
     }
     if(!statusText.empty()){OutlinedText(dc,0,y,statusText,RGB(255,145,0));y+=line;}
-    if(groups.empty()&&statusText.empty()&&!drawGraphs)OutlinedText(dc,0,y,L"托盘右键 → 选择传感器",RGB(255,145,0));
+    if(groups.empty()&&statusText.empty()&&!drawGraphs)OutlinedText(dc,0,y,L"右键选传感器",RGB(255,145,0));
     if(drawGraphs)for(const Sensor& s:sensors)if(s.selected&&hasGraph(s)&&y+line+42<=rect.bottom){
         if(row++<scrollRow)continue;
-        std::wstring graphTitle=s.source==0x50?L"Framerate":s.source==0x51?L"Display Frametime":s.name;
+        std::wstring graphTitle=s.source==0x50?L"FPS":s.source==0x51?L"Display Frametime":s.name;
         if(s.source==0x50){auto api=FrameApiLabel();if(api!=L"FPS")graphTitle+=L" · "+api;}
         OutlinedText(dc,0,y,graphTitle,RGB(195,125,150));
         y+=line;
@@ -559,8 +559,8 @@ static void PaintPanel(HDC dc,RECT rect) {
         TextOutW(dc,panelWidth-235,y,number,(int)wcslen(number));
         if(drawGraphs)DrawCurve(dc,s,panelWidth-100,y,90,23,RGB(80,180,240));y+=27;++shown;
     }
-    if(!shown&&statusText.empty()){const wchar_t* msg=L"右键 → 选择传感器";TextOutW(dc,10,70,msg,(int)wcslen(msg));}
-    SetTextColor(dc,RGB(140,150,160));const wchar_t* hint=L"右键设置 · 滚轮查看更多";TextOutW(dc,10,rect.bottom-19,hint,(int)wcslen(hint));
+    if(!shown&&statusText.empty()){const wchar_t* msg=L"右键选传感器";TextOutW(dc,10,70,msg,(int)wcslen(msg));}
+    SetTextColor(dc,RGB(140,150,160));const wchar_t* hint=L"右键设置 · 滚轮浏览";TextOutW(dc,10,rect.bottom-19,hint,(int)wcslen(hint));
     SelectObject(dc,old);
 }
 static void RefreshPanel() {
@@ -669,7 +669,7 @@ static void AddTray() {
     if(!trayIcon)trayIcon=CreateTrayIcon();
     ZeroMemory(&trayData,sizeof(trayData));trayData.cbSize=sizeof(trayData);trayData.hWnd=panel;trayData.uID=1;
     trayData.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP|NIF_SHOWTIP;trayData.uCallbackMessage=TRAY_MESSAGE;trayData.hIcon=trayIcon;
-    wcscpy(trayData.szTip,L"AeroPanel · 单击打开设置，右键菜单");
+    wcscpy(trayData.szTip,L"AeroPanel · 左键设置 / 右键菜单");
     trayAdded=Shell_NotifyIconW(NIM_ADD,&trayData)!=FALSE;
     if(trayAdded){trayData.uVersion=NOTIFYICON_VERSION_4;Shell_NotifyIconW(NIM_SETVERSION,&trayData);Log(L"Tray icon added.");
         trayPreferenceAttempts=0;SetTimer(panel,trayPreferenceTimer,1000,NULL);
@@ -823,7 +823,7 @@ static void SyncPluginControls(HWND h,int selected){
     };
     make(L"BUTTON",L"卸载插件",64,BS_OWNERDRAW|WS_TABSTOP);
     make(L"BUTTON",L"配置…",76,BS_OWNERDRAW|WS_TABSTOP);
-    make(L"BUTTON",L"进程管理与规则…",77,BS_OWNERDRAW|WS_TABSTOP);
+    make(L"BUTTON",L"进程规则…",77,BS_OWNERDRAW|WS_TABSTOP);
     make(L"STATIC",L"",66,0);
     make(L"BUTTON",L"选择游戏…",67,BS_OWNERDRAW|WS_TABSTOP);
     make(L"STATIC",L"",68,SS_PATHELLIPSIS|SS_NOPREFIX);
@@ -839,12 +839,12 @@ static void LayoutPicker(HWND h);
 static void RefreshPlugin(HWND h){
     int i=SelectedPlugin(h);
     SyncPluginControls(h,i);
-    const wchar_t* desc[]={L"按游戏切换分辨率和刷新率",L"游戏前台提升 CPU 优先级",L"执行速度节流与指针加速",L"NVIDIA 驱动限帧或 RTSS 四种锁帧模式",L"进程优先级、核心分配和多条路径规则"};
+    const wchar_t* desc[]={L"分辨率 / 刷新率",L"前台 CPU 优先级",L"节流 / 指针加速",L"NVIDIA / RTSS 限帧",L"优先级 / 核心分配"};
     const wchar_t* help[]={
-        L"按 EXE 路径匹配，游戏退出后恢复。可单独设定显示器和备用恢复模式。\n请在桌面模式下更新或卸载，规则保留。",
-        L"选择游戏本体并勾选优先级。仅将普通优先级提升到高于正常。\n游戏切到后台时恢复。受保护进程可能拒绝修改。",
-        L"可分别关闭目标进程的执行速度节流和系统鼠标加速。\n仅游戏在前台时应用。可能增加耗电，强制退出后请检查鼠标设置。",
-        L"驱动限帧无需 RTSS。原版四种模式需安装并运行 RTSS。\n两者请勿叠加。卸载前如需解除上限，请在对应区域保存 0。",L"通过规则保存 EXE 路径和核心分配。启用规则后随 AeroPanel 自动后台监听。\\n关闭窗口继续后台监听；退出 AeroPanel 后恢复。卸载保留 ProcessRules.ini。"};
+        L"按 EXE 匹配，退出后恢复。支持指定显示器及备用模式。\n先恢复桌面模式再更新或卸载，规则保留。",
+        L"仅将前台游戏的普通优先级提升至高于正常。\n切至后台恢复，受保护进程可能拒绝。",
+        L"前台游戏可关闭进程节流、系统鼠标加速。\n可能增加耗电；强制退出后检查鼠标设置。",
+        L"驱动限帧无需 RTSS；RTSS 模式需运行 RTSS。\n请勿叠加。解除上限请在卸载前保存 0。",L"启用 EXE 规则后自动监听。关闭窗口仅隐藏；退出 AeroPanel 恢复。\n卸载保留 ProcessRules.ini。"};
     SetDlgItemTextW(h,65,help[i]);
     bool found=HasPlugin(i);
     std::wstring label=found?L"已安装":L"未安装";
@@ -861,13 +861,13 @@ static void RefreshPlugin(HWND h){
     }
     std::wstring state;
     if(!found)state=L"尚未安装";
-    else if(i==0)state=switcher?L"已加载 · 按分辨率规则执行":L"加载失败";
+    else if(i==0)state=switcher?L"已加载":L"加载失败";
     else if(i==1||i==2){
         bool enabled=false;for(int n=0;n<3;n++)if((i==1?n==0:n>0)&&tuning::items[n].enabled)enabled=true;
-        state=enabled?L"已启用 · 等待匹配的前台游戏":L"未启用";
+        state=enabled?L"等待游戏前台":L"未启用";
         for(int n=0;n<3;n++)if((i==1?n==0:n>0)&&tuning::items[n].result==1)state=L"正在应用";
-    }else if(i==3)state=L"按需打开设置 · 限帧由驱动或 RTSS 执行";
-    else state=processWorker&&WaitForSingleObject(processWorker,0)==WAIT_TIMEOUT?L"后台监听中":L"尚未启动 · 启用规则后自动监听";
+    }else if(i==3)state=L"驱动 / RTSS 限帧";
+    else state=processWorker&&WaitForSingleObject(processWorker,0)==WAIT_TIMEOUT?L"后台监听中":L"未启动 · 启用后监听";
     SetDlgItemTextW(h,61,(label+L"  |  "+state+L"\n"+desc[i]).c_str());
     for(int id=66;id<=77;id++)ShowWindow(GetDlgItem(h,id),SW_HIDE);
     if(settingsSection==2){
@@ -878,8 +878,8 @@ static void RefreshPlugin(HWND h){
         if(found&&(i==0||i==3))ShowWindow(GetDlgItem(h,76),SW_SHOW);
         if(found&&i==4)ShowWindow(GetDlgItem(h,77),SW_SHOW);
     }
-    SetDlgItemTextW(h,76,i==0?L"配置分辨率规则…":L"配置锁帧…");
-    SetDlgItemTextW(h,66,i==1?L"帧格设置 · 仅在目标游戏前台应用":L"系统优化设置 · 按需勾选");
+    SetDlgItemTextW(h,76,i==0?L"分辨率规则…":L"锁帧设置…");
+    SetDlgItemTextW(h,66,i==1?L"帧格 · 前台生效":L"系统优化");
     SetDlgItemTextW(h,63,found?L"检查更新":L"下载并安装");
     
     EnableWindow(GetDlgItem(h,64),found);
@@ -997,7 +997,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_TIMER&&(w==540||w==541)){
         if(sourceReady||w==541){
             KillTimer(h,540);KillTimer(h,541);
-            SetDlgItemTextW(h,54,L"显卡与电压来源…");EnableWindow(GetDlgItem(h,54),TRUE);
+            SetDlgItemTextW(h,54,L"GPU / 电压来源…");EnableWindow(GetDlgItem(h,54),TRUE);
             if(sourceReady)SourceMenu(h);else MessageBoxW(h,L"未收到传感器列表，请检查采集器和 PawnIO。",L"AeroPanel",MB_ICONWARNING);
             sourceScan=false;
         }
@@ -1008,16 +1008,16 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         BOOL dark=TRUE;DwmSetWindowAttribute(h,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
         HWND label=CreateWindowW(L"STATIC",hardwareCaption.c_str(),WS_CHILD|WS_VISIBLE,12,10,600,24,h,(HMENU)15,appInstance,NULL);
         SendMessageW(label,WM_SETFONT,(WPARAM)fontHandle,TRUE);
-        SettingControl(h,L"STATIC",L"监控项目 · 点击切换显示",16,12,44,310,24);
+        SettingControl(h,L"STATIC",L"监控项目",16,12,44,310,24);
         SettingControl(h,L"STATIC",L"显示设置",17,344,44,400,24);
         sensorList=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_MULTIPLESEL|LBS_NOINTEGRALHEIGHT,12,40,610,380,h,(HMENU)10,appInstance,NULL);
         SendMessageW(sensorList,WM_SETFONT,(WPARAM)fontHandle,TRUE);
         pickerSnapshot.clear();
         for(const auto& row:sensors)if(row.source<latency::first||row.source>=latency::first+latency::Count)pickerSnapshot.push_back(row);
         pickerSnapshot.insert(pickerSnapshot.end(),latencyMenu.begin(),latencyMenu.end());
-        for(size_t i=0;i<pickerSnapshot.size();++i){std::wstring label=pickerSnapshot[i].name+L"  ("+pickerSnapshot[i].units+L")";
+        for(size_t i=0;i<pickerSnapshot.size();++i){std::wstring label=pickerSnapshot[i].name; if(!pickerSnapshot[i].units.empty()&&!(pickerSnapshot[i].units==L"FPS"&&label.find(L"FPS")!=std::wstring::npos))label+=L" · "+pickerSnapshot[i].units; if(pickerSnapshot[i].source==latency::first+latency::PC)label+=L" · 需游戏支持";
             SendMessageW(sensorList,LB_ADDSTRING,0,(LPARAM)label.c_str());SendMessageW(sensorList,LB_SETSEL,pickerSnapshot[i].selected,(LPARAM)i);}
-        HWND c=SettingControl(h,L"BUTTON",L"显示监控图表",36,344,78,230,25,BS_AUTOCHECKBOX);
+        HWND c=SettingControl(h,L"BUTTON",L"监控图表",36,344,78,230,25,BS_AUTOCHECKBOX);
         SendMessageW(c,BM_SETCHECK,drawGraphs?BST_CHECKED:BST_UNCHECKED,0);
         SettingControl(h,L"STATIC",L"图表形式",40,344,112,110,24);
         c=SettingControl(h,L"COMBOBOX",L"",30,468,108,238,180,CBS_DROPDOWNLIST|WS_VSCROLL);
@@ -1025,17 +1025,17 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SendMessageW(c,CB_SETCURSEL,Clamp(Setting(L"GraphStyle",0),0,2),0);
         SettingControl(h,L"STATIC",L"图表项目",41,344,148,110,24);
         c=SettingControl(h,L"COMBOBOX",L"",31,468,144,238,180,CBS_DROPDOWNLIST|WS_VSCROLL);
-        SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"帧率和帧时间");SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"全部已选传感器");
+        SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"FPS / Frametime");SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"已选传感器");
         SendMessageW(c,CB_SETCURSEL,Clamp(Setting(L"GraphScope",0),0,1),0);
         SettingControl(h,L"STATIC",L"OSD 字号",42,344,186,110,24);
         c=SettingControl(h,L"EDIT",std::to_wstring(fontSize).c_str(),32,468,182,85,26,WS_BORDER|ES_NUMBER);
-        SettingControl(h,L"STATIC",L"位置 X / Y",43,344,224,110,24);
+        SettingControl(h,L"STATIC",L"X / Y",43,344,224,110,24);
         SettingControl(h,L"EDIT",std::to_wstring(xPos).c_str(),33,468,220,85,26,WS_BORDER);
         SettingControl(h,L"EDIT",std::to_wstring(yPos).c_str(),34,568,220,85,26,WS_BORDER);
         c=SettingControl(h,L"BUTTON",L"透明背景",37,344,262,150,25,BS_AUTOCHECKBOX);SendMessageW(c,BM_SETCHECK,transparentBackground,0);
         c=SettingControl(h,L"BUTTON",L"鼠标穿透",38,520,262,150,25,BS_AUTOCHECKBOX);SendMessageW(c,BM_SETCHECK,clickThrough,0);
-        c=SettingControl(h,L"BUTTON",L"自动启动独立 FPS 采集",35,344,304,350,25,BS_AUTOCHECKBOX);SendMessageW(c,BM_SETCHECK,captureEnabled,0);
-        SettingControl(h,L"STATIC",L"目标 PID (0 自动)",44,344,346,180,24);
+        c=SettingControl(h,L"BUTTON",L"自动采集 FPS",35,344,304,350,25,BS_AUTOCHECKBOX);SendMessageW(c,BM_SETCHECK,captureEnabled,0);
+        SettingControl(h,L"STATIC",L"PID · 0 自动",44,344,346,180,24);
         SettingControl(h,L"EDIT",std::to_wstring(configuredTarget).c_str(),39,540,342,166,26,WS_BORDER|ES_NUMBER);
         SettingControl(h,L"STATIC",FrameSettingsStatus().c_str(),46,344,388,366,60);
         SettingControl(h,L"STATIC",L"点击录入",48,0,0,1,1);
@@ -1049,13 +1049,13 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         hotkeyEdited=false;ShowHotkeyEdit(h);
         SettingControl(h,L"STATIC",L"60",45,344,462,230,50);
         SendMessageW(GetDlgItem(h,45),WM_SETFONT,(WPARAM)osdFont,TRUE);
-        SettingControl(h,L"STATIC",L"F11 全屏 / Esc 返回 · 坐标原点：左上角",47,344,514,366,24);
+        SettingControl(h,L"STATIC",L"F11 全屏 · Esc 返回 · 左上角原点",47,344,514,366,24);
         SetTimer(h,1,1000,NULL);
         CreateWindowW(L"BUTTON",L"全选",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,12,432,90,30,h,(HMENU)11,appInstance,NULL);
         CreateWindowW(L"BUTTON",L"清空",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,112,432,90,30,h,(HMENU)12,appInstance,NULL);
         CreateWindowW(L"BUTTON",L"保存",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,432,432,90,30,h,(HMENU)13,appInstance,NULL);
         CreateWindowW(L"BUTTON",L"取消",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,532,432,90,30,h,(HMENU)14,appInstance,NULL);
-        SettingControl(h,L"BUTTON",L"显卡与电压来源…",54,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
+        SettingControl(h,L"BUTTON",L"GPU / 电压来源…",54,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"检查依赖",51,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"检查更新",52,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
         SettingControl(h,L"BUTTON",L"硬件监控",80,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
@@ -1069,14 +1069,14 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         for(auto name:{L"分辨率切换 · AeroResolutionSwitcher",L"帧格 · AeroFrame",L"系统优化 · AeroSystemOptimize",L"锁帧 · AeroFrameLimiter",L"进程管理 · AeroProcessManager"})
             SendMessageW(c,CB_ADDSTRING,0,(LPARAM)name);
         SendMessageW(c,CB_SETCURSEL,0,0);
-        SettingControl(h,L"STATIC",switcher?L"已加载 · 按游戏进程自动切换分辨率和刷新率":installed?L"插件加载失败，请重新安装。":L"未安装 · 按游戏进程自动切换分辨率和刷新率",61,0,0,1,1);
+        SettingControl(h,L"STATIC",switcher?L"已加载 · 分辨率 / 刷新率":installed?L"加载失败，请重装。":L"未安装 · 分辨率 / 刷新率",61,0,0,1,1);
         c=SettingControl(h,L"COMBOBOX",L"",62,0,0,1,1,CBS_DROPDOWNLIST|WS_TABSTOP);
         SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"稳定版");
         SendMessageW(c,CB_ADDSTRING,0,(LPARAM)L"预览版");
         SendMessageW(c,CB_SETCURSEL,GetPrivateProfileIntW(L"Plugins",L"Preview",0,iniPath)==1,0);
-        SettingControl(h,L"BUTTON",installed?L"检查并更新":L"一键下载安装",63,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
+        SettingControl(h,L"BUTTON",installed?L"检查并更新":L"下载安装",63,0,0,1,1,BS_OWNERDRAW|WS_TABSTOP);
 
-        SettingControl(h,L"STATIC",L"安装或卸载成功后将重启 AeroPanel，请先保存设置。\n卸载无需联网，已保存的规则会保留。",65,0,0,1,1);
+        SettingControl(h,L"STATIC",L"安装或卸载后重启，请先保存。\n离线卸载保留规则。",65,0,0,1,1);
         tuning::UpdateLabels();RefreshPlugin(h);
         resolutionui::Create(h);
 #ifdef AERO_EMBED_TEST_ENGINE
@@ -1179,7 +1179,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
                     arguments+=L" -UpdateFromProcessId "+std::to_wstring(GetCurrentProcessId());
                     arguments+=preview?L" -Channel Preview":L" -Channel Stable";
                 }else if(checkUpdate){
-                    const int channel=MessageBoxW(h,L"选择更新渠道：\n是：稳定版\n否：预览版\n取消：返回",title,MB_YESNOCANCEL|MB_ICONQUESTION);
+                    const int channel=MessageBoxW(h,L"更新渠道\n是：稳定版\n否：预览版\n取消：返回",title,MB_YESNOCANCEL|MB_ICONQUESTION);
                     if(channel!=IDYES&&channel!=IDNO)return 0;
                     arguments+=L" -UpdateFromProcessId "+std::to_wstring(GetCurrentProcessId())+
                         (channel==IDYES?L" -Channel Stable":L" -Channel Preview");
@@ -1282,23 +1282,23 @@ static void ToggleOverlay(){
 }
 static void ShowMenu(){
     HMENU menu=CreatePopupMenu();
-    AppendMenuW(menu,MF_STRING,6,panelVisible?L"隐藏监控显示":L"显示监控");
-    AppendMenuW(menu,MF_STRING,1,L"监控设置 / 传感器…");
-    AppendMenuW(menu,MF_STRING,3,fpsProcess?L"停止独立 FPS 采集":L"启用独立 FPS 采集");
-    AppendMenuW(menu,MF_STRING|(apiAdmin?MF_CHECKED:0),14,L"增强 API 识别（管理员）");
-    AppendMenuW(menu,MF_STRING,15,L"反馈帧率缺失（GitHub Issue）");
-    AppendMenuW(menu,MF_STRING|(cpuVoltageEnabled?MF_CHECKED:0),16,L"CPU 电压");
+    AppendMenuW(menu,MF_STRING,6,panelVisible?L"隐藏 OSD":L"显示 OSD");
+    AppendMenuW(menu,MF_STRING,1,L"监控设置…");
+    AppendMenuW(menu,MF_STRING,3,fpsProcess?L"停止 FPS 采集":L"启用 FPS 采集");
+    AppendMenuW(menu,MF_STRING|(apiAdmin?MF_CHECKED:0),14,L"增强 API · 管理员");
+    AppendMenuW(menu,MF_STRING,15,L"帧率反馈 · GitHub");
+    AppendMenuW(menu,MF_STRING|(cpuVoltageEnabled?MF_CHECKED:0),16,L"CPU Voltage");
     AppendMenuW(menu,MF_SEPARATOR,0,NULL);
     AppendMenuW(menu,MF_STRING|(transparentBackground?MF_CHECKED:0),7,L"透明背景");
-    AppendMenuW(menu,MF_STRING|(clickThrough?MF_CHECKED:0),8,L"鼠标穿透（透明模式）");
-    AppendMenuW(menu,MF_STRING|(compactStyle?MF_CHECKED:0),9,L"RTSS 风格紧凑显示");
+    AppendMenuW(menu,MF_STRING|(clickThrough?MF_CHECKED:0),8,L"鼠标穿透");
+    AppendMenuW(menu,MF_STRING|(compactStyle?MF_CHECKED:0),9,L"RTSS 紧凑模式");
     AppendMenuW(menu,MF_STRING|(drawGraphs?MF_CHECKED:0),12,L"显示曲线");
-    AppendMenuW(menu,MF_STRING,10,L"放大监控字体");AppendMenuW(menu,MF_STRING,11,L"缩小监控字体");
+    AppendMenuW(menu,MF_STRING,10,L"放大字号");AppendMenuW(menu,MF_STRING,11,L"缩小字号");
     HMENU positions=CreatePopupMenu();
     AppendMenuW(positions,MF_STRING,20,L"左上角");AppendMenuW(positions,MF_STRING,21,L"右上角");
     AppendMenuW(positions,MF_STRING,22,L"左下角");AppendMenuW(positions,MF_STRING,23,L"右下角");
-    AppendMenuW(menu,MF_POPUP,(UINT_PTR)positions,L"移动到当前显示器");
-    AppendMenuW(menu,MF_STRING,4,L"重新读取本地设置");AppendMenuW(menu,MF_SEPARATOR,0,NULL);AppendMenuW(menu,MF_STRING,5,L"退出");
+    AppendMenuW(menu,MF_POPUP,(UINT_PTR)positions,L"移至当前屏");
+    AppendMenuW(menu,MF_STRING,4,L"重载设置");AppendMenuW(menu,MF_SEPARATOR,0,NULL);AppendMenuW(menu,MF_STRING,5,L"退出");
     POINT pt={};GetCursorPos(&pt);
     UINT flags=TPM_RETURNCMD|TPM_NONOTIFY|TPM_WORKAREA;
     MONITORINFO monitor={sizeof(monitor)};

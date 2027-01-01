@@ -16,7 +16,7 @@ static double totalMs=0;
 static unsigned long long totalFrames=0;
 static ULONGLONG lastFrameTick=0,captureStarted=0;
 static bool captureSilenceLogged=false, presentSessionPending=false;
-static std::wstring fpsStatus=L"FPS：正在启动采集";
+static std::wstring fpsStatus=L"FPS · 启动中";
 struct RecentFrame{
     ULONGLONG tick;float ms,displayMs;
     RecentFrame(double v,ULONGLONG t,float d=0):tick(t),ms((float)v),displayMs(d){}
@@ -147,7 +147,7 @@ static void SelectFrameStream(){
     }
     if(!best.first){
         if(desktop||pinned){latency::reset();activeStream={};if(!fixedFpsTarget)fpsTarget=0;fpsTargetName.clear();frameTimes.clear();totalMs=0;totalFrames=0;lastFrameTick=0;}
-        fpsStatus=pinned?L"FPS：等待指定进程的帧事件":L"FPS：等待游戏或其他 3D 程序的帧事件";return;
+        fpsStatus=pinned?L"FPS · 等待目标帧":L"FPS · 等待 3D 帧";return;
     }
     const auto& stream=streams[best];
     if(best!=activeStream){latency::reset();activeStream=best;fpsTarget=best.first;fpsTargetName=stream.name;
@@ -155,7 +155,7 @@ static void SelectFrameStream(){
         for(const auto& f:stream.recent){frameTimes.push_back(f.ms);totalMs+=f.ms;++totalFrames;}
         lastFrameTick=stream.last;std::wstring log=L"FPS target selected: "+fpsTargetName+L" PID="+std::to_wstring(fpsTarget);Log(log.c_str());
     }
-    fpsStatus=L"FPS："+stream.name+L" · 已接收 "+std::to_wstring(totalFrames)+L" 帧";
+    fpsStatus=L"FPS: "+stream.name+L" · "+std::to_wstring(totalFrames)+L" frames";
 }
 static void StoreFrame(const FrameKey& key,FrameStream& stream,double ms,float displayMs=0){
     ULONGLONG tick=GetTickCount64();stream.last=tick;stream.recent.push_back({ms,tick,displayMs});
@@ -304,7 +304,7 @@ static void ParseFrameLine(std::string_view line){
 }
 static void ReadFrames(){
     ReadApi();
-    if(!fpsProcess){if(!captureEnabled)fpsStatus=L"FPS：采集已关闭";return;}
+    if(!fpsProcess){if(!captureEnabled)fpsStatus=L"FPS · 已关闭";return;}
     DWORD available=0;char buffer[16384];
     for(int n=0;n<64&&PeekNamedPipe(fpsPipe,NULL,0,NULL,&available,NULL)&&available;++n){
         DWORD got=0;if(!ReadFile(fpsPipe,buffer,std::min<DWORD>(available,sizeof(buffer)),&got,NULL)||!got)break;
@@ -332,7 +332,7 @@ static void ReadFrames(){
     ULONGLONG now=GetTickCount64();for(auto it=streams.begin();it!=streams.end();)if(now-it->second.last>10000)it=streams.erase(it);else ++it;
     SelectFrameStream();DWORD code=0;
     if(pidColumn<0&&now-lastFrameTick>2500&&now-captureStarted>8000){
-        fpsStatus=L"帧率数据暂不可用：采集器未收到画面帧";
+        fpsStatus=L"FPS · 暂无帧数据";
         if(!captureSilenceLogged){
             captureSilenceLogged=true;
             Log((L"PresentMon running without a CSV header; foreground="+foregroundName+
@@ -369,7 +369,7 @@ static void StopFrames(){
     if(WaitForSingleObject(fpsProcess,3000)==WAIT_TIMEOUT)TerminateProcess(fpsProcess,0);
     CloseHandle(fpsProcess);fpsProcess=NULL;if(fpsPipe)CloseHandle(fpsPipe);fpsPipe=NULL;
     if(fpsErrorPipe)CloseHandle(fpsErrorPipe);fpsErrorPipe=NULL;if(fpsJob)CloseHandle(fpsJob);fpsJob=NULL;
-    frameTimes.clear();streams.clear();activeStream={0,""};fpsStatus=L"FPS：采集已关闭";
+    frameTimes.clear();streams.clear();activeStream={0,""};fpsStatus=L"FPS · 已关闭";
 }
 static void StartFrames(){
     unsigned requested=latency::options();
@@ -400,7 +400,7 @@ static void StartFrames(){
     captureSilenceLogged=false;presentSessionPending=true;
     fpsProcess=pi.hProcess;ResumeThread(pi.hThread);CloseHandle(pi.hThread);
     csvPending.clear();errorPending.clear();lastCaptureError.clear();pidColumn=msColumn=appColumn=chainColumn=runtimeColumn=displayColumn=droppedColumn=-1;
-    frameTimes.clear();streams.clear();activeStream={0,""};totalMs=0;totalFrames=0;lastFrameTick=0;captureStarted=GetTickCount64();fpsStatus=L"FPS：正在等待帧事件";
+    frameTimes.clear();streams.clear();activeStream={0,""};totalMs=0;totalFrames=0;lastFrameTick=0;captureStarted=GetTickCount64();fpsStatus=L"FPS · 等待帧";
     StartApi();
     Log(L"Independent PresentMon capture started.");
 }
