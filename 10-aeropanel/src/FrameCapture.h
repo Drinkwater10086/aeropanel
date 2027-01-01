@@ -17,7 +17,13 @@ static unsigned long long totalFrames=0;
 static ULONGLONG lastFrameTick=0,captureStarted=0;
 static bool captureSilenceLogged=false, presentSessionPending=false;
 static std::wstring fpsStatus=L"FPS：正在启动采集";
-struct RecentFrame{double ms;ULONGLONG tick;float displayMs=0;};
+struct RecentFrame{
+    ULONGLONG tick;float ms,displayMs;
+    RecentFrame(double v,ULONGLONG t,float d=0):tick(t),ms((float)v),displayMs(d){}
+};
+#include "Latency.h"
+static unsigned runningOptions=0;
+static DWORD runningFilter=0;
 struct FrameStream{std::wstring name,runtime;std::deque<RecentFrame> recent;ULONGLONG last=0;};
 using FrameKey=std::pair<DWORD,std::string>;
 static std::map<FrameKey,FrameStream> streams;
@@ -69,7 +75,7 @@ static std::wstring ProcessName(DWORD pid){
     wchar_t* slash=wcsrchr(text,L'\\');return slash?slash+1:text;
 }
 static bool EligibleAutomaticName(const std::wstring& processName){
-    const wchar_t* names[]={L"dwm.exe",L"DesktopOverlayHost.exe",L"DesktopOverlayHost64.exe",L"RTSS.exe",L"RTSSDeskLite.exe",L"SensorPanel.exe",L"AeroPanel.exe",L"PresentMon.exe"};
+    const wchar_t* names[]={L"dwm.exe",L"DesktopOverlayHost.exe",L"DesktopOverlayHost64.exe",L"RTSS.exe",L"RTSSDeskLite.exe",L"SensorPanel.exe",L"AeroPanel.exe",L"PresentMon.exe",L"PresentMonLatency.exe"};
     for(auto name:names)if(!_wcsicmp(processName.c_str(),name))return false;
     return true;
 }
@@ -140,11 +146,11 @@ static void SelectFrameStream(){
         }
     }
     if(!best.first){
-        if(desktop||pinned){activeStream={};if(!fixedFpsTarget)fpsTarget=0;fpsTargetName.clear();frameTimes.clear();totalMs=0;totalFrames=0;lastFrameTick=0;}
+        if(desktop||pinned){latency::reset();activeStream={};if(!fixedFpsTarget)fpsTarget=0;fpsTargetName.clear();frameTimes.clear();totalMs=0;totalFrames=0;lastFrameTick=0;}
         fpsStatus=pinned?L"FPS：等待指定进程的帧事件":L"FPS：等待游戏或其他 3D 程序的帧事件";return;
     }
     const auto& stream=streams[best];
-    if(best!=activeStream){activeStream=best;fpsTarget=best.first;fpsTargetName=stream.name;
+    if(best!=activeStream){latency::reset();activeStream=best;fpsTarget=best.first;fpsTargetName=stream.name;
         frameTimes.clear();totalMs=0;totalFrames=0;
         for(const auto& f:stream.recent){frameTimes.push_back(f.ms);totalMs+=f.ms;++totalFrames;}
         lastFrameTick=stream.last;std::wstring log=L"FPS target selected: "+fpsTargetName+L" PID="+std::to_wstring(fpsTarget);Log(log.c_str());
@@ -197,7 +203,7 @@ static void SetFrameSlots(){
         lastSlot=std::max(lastSlot,columns[i]);
     }
 }
-static bool ReadPlainRow(std::string_view line,std::string (&fields)[7]){
+static bool ReadPlainRow(std::string_view line,std::string_view (&fields)[7],const char*& tail){
     const char* p=line.data();
     const char* end=p+line.size();
     if(end>p&&end[-1]=='\r')--end;
@@ -205,28 +211,31 @@ static bool ReadPlainRow(std::string_view line,std::string (&fields)[7]){
         const char* next=(const char*)memchr(p,',',end-p);
         if(!next){if(i!=lastSlot)return false;next=end;}
         int slot=frameSlots[i];
-        if(slot>=0)fields[slot].assign(p,next-p);
-        if(i==lastSlot)return true;
+        if(slot>=0)fields[slot]=std::string_view(p,next-p);
+        if(i==lastSlot){tail=next<end?next+1:end;return true;}
         p=next+1;
     }
     return false;
 }
-// Fixed-point CSV values with at most 15 significant digits fit exactly before division.
-static double FrameNumber(const std::string& field,bool strict){
-    const char* p=field.c_str();
-    unsigned long long value=0,scale=1;
-    while(*p>='0'&&*p<='9'&&value<100000000000000ULL)value=value*10+(*p++-'0');
-    if(*p=='.'){
+// Parse positive decimal milliseconds directly from the pipe. Six decimal
+// places suffice for nanosecond resolution; still validate all trailing digits.
+static double FrameNumber(std::string_view v){
+    if(v.empty())return 0;
+    const char* p=v.data();const char* end=p+v.size();
+    unsigned whole=0,part=0,scale=1;
+    while(p<end&&*p>='0'&&*p<='9'){
+        whole=whole*10+(*p++-'0');if(whole>=10000)return 0;
+    }
+    if(p<end&&*p=='.'){
         ++p;
-        while(*p>='0'&&*p<='9'&&value<100000000000000ULL&&scale<1000000000000000ULL){
-            value=value*10+(*p++-'0');scale*=10;
+        while(p<end&&*p>='0'&&*p<='9'){
+            if(scale<1000000){part=part*10+(*p-'0');scale*=10;}
+            ++p;
         }
     }
-    if(!*p)return double(value)/double(scale);
-    if(!strict)return strtod(field.c_str(),nullptr);
-    char* end=nullptr;
-    float result=strtof(field.c_str(),&end);
-    return *end?0:result;
+    if(p==end)return whole+double(part)/scale;
+    double x=0;auto r=std::from_chars(v.data(),end,x);
+    return r.ec==std::errc{}&&r.ptr==end?x:0;
 }
 static void ParseFrameLine(std::string_view line){
     if(pidColumn<0){displayColumn=droppedColumn=-1;auto fields=CsvRow(line);for(size_t i=0;i<fields.size();++i){
@@ -235,36 +244,63 @@ static void ParseFrameLine(std::string_view line){
         if(!_stricmp(fields[i].c_str(),"msBetweenDisplayChange"))displayColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"Dropped"))droppedColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"Application"))appColumn=(int)i;
-        if(!_stricmp(fields[i].c_str(),"Runtime"))runtimeColumn=(int)i;
+        if(!_stricmp(fields[i].c_str(),"Runtime")||!_stricmp(fields[i].c_str(),"PresentRuntime"))runtimeColumn=(int)i;
         if(!_stricmp(fields[i].c_str(),"SwapChainAddress"))chainColumn=(int)i;
-    }SetFrameSlots();if(pidColumn>=0&&msColumn>=0)Log(L"PresentMon schema verified: ProcessID, msBetweenPresents, SwapChainAddress.");return;}
+    }latency::schema(fields);SetFrameSlots();if(pidColumn>=0&&msColumn>=0)Log(L"PresentMon schema verified: ProcessID, msBetweenPresents, SwapChainAddress.");return;}
     if(msColumn<0)return;
     const int columns[]={pidColumn,msColumn,appColumn,chainColumn,runtimeColumn,displayColumn,droppedColumn};
-    static std::string fields[7];
+    std::string_view fields[7];
+    const char* tail=nullptr;
     if(lastSlot>=0&&line.find('"')==std::string_view::npos){
-        if(!ReadPlainRow(line,fields))return;
-        if(chainColumn<0)fields[3].clear();
-        if(appColumn<0)fields[2].clear();
-    }else if(!ReadFrameColumns(line,columns,fields))return;
-    DWORD pid=strtoul(fields[0].c_str(),NULL,10);if(!pid||pid==GetCurrentProcessId())return;
-    double ms=FrameNumber(fields[1],false);if(!(ms>0&&ms<10000&&isfinite(ms)))return;
-    FrameKey key={pid,fields[3]};
+        if(!ReadPlainRow(line,fields,tail))return;
+
+
+    }else{
+        static std::string quoted[7];
+        if(!ReadFrameColumns(line,columns,quoted))return;
+        for(int i=0;i<7;i++)fields[i]=quoted[i];
+    }
+    if(fields[0].empty())return;
+    DWORD pid=0;auto end=fields[0].data()+fields[0].size();
+    auto parsed=std::from_chars(fields[0].data(),end,pid);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=end||!pid||pid==GetCurrentProcessId())return;
+    const DWORD pinned=fixedFpsTarget?fpsTarget:configuredTarget;
+    if(pinned&&pid!=pinned)return;
+    double ms=FrameNumber(fields[1]);if(!(ms>0&&ms<10000&&isfinite(ms)))return;
+    static FrameKey key;key.first=pid;if(key.second!=fields[3])key.second=fields[3];
     if(streams.size()>=128&&streams.find(key)==streams.end())return;
     auto& stream=streams[key];
     if(runtimeColumn>=0){
         const wchar_t* runtime=fields[4]=="DXGI"?L"DXGI":fields[4]=="D3D9"?L"D3D9":L"";
         if(stream.runtime!=runtime)stream.runtime=runtime;
     }
-    if(stream.name.empty()){stream.name=Wide(fields[2].c_str(),fields[2].size());
+    if(stream.name.empty()){if(!fields[2].empty())stream.name=Wide(fields[2].data(),fields[2].size());
         if(stream.name.empty()||stream.name==L"<unknown>")stream.name=ProcessName(pid);
         size_t slash=stream.name.find_last_of(L"\\/");if(slash!=std::wstring::npos)stream.name.erase(0,slash+1);
         if(stream.name.empty())stream.name=L"PID "+std::to_wstring(pid);
     }
     float displayMs=0;
     if(displayColumn>=0&&(droppedColumn<0||fields[6]=="0")){
-        const float value=(float)FrameNumber(fields[5],true); if(value>0&&value<10000)displayMs=value;
+        const float value=(float)FrameNumber(fields[5]); if(value>0&&value<10000)displayMs=value;
     }
     StoreFrame(key,stream,ms,displayMs);
+    if(latency::last>=0&&key==activeStream){
+        // Only PC latency requested. Resume after the last frame column.
+        if(tail && latency::mask==latency::bit(latency::PC) && latency::last>lastSlot){
+            const char* limit=line.data()+line.size();
+            if(limit>tail && limit[-1]=='\r')--limit;
+            for(int i=lastSlot+1;i<latency::last;i++){
+                tail=(const char*)memchr(tail,',',limit-tail);
+                if(!tail)return;
+                ++tail;
+            }
+            const char* stop=(const char*)memchr(tail,',',limit-tail);
+            if(!stop)stop=limit;
+            float value;
+            auto result=std::from_chars(tail,stop,value);
+            if(result.ec==std::errc{} && result.ptr==stop)latency::put(latency::PC,value,stream.last);
+        }else latency::sample(line,stream.last,(float)ms,droppedColumn>=0&&fields[6]!="0");
+    }
 }
 static void ReadFrames(){
     ReadApi();
@@ -272,9 +308,18 @@ static void ReadFrames(){
     DWORD available=0;char buffer[16384];
     for(int n=0;n<64&&PeekNamedPipe(fpsPipe,NULL,0,NULL,&available,NULL)&&available;++n){
         DWORD got=0;if(!ReadFile(fpsPipe,buffer,std::min<DWORD>(available,sizeof(buffer)),&got,NULL)||!got)break;
-        csvPending.append(buffer,got);size_t end,start=0;
-        while((end=csvPending.find('\n',start))!=std::string::npos){ParseFrameLine(std::string_view(csvPending).substr(start,end-start));start=end+1;}
-        if(start)csvPending.erase(0,start);
+        std::string_view chunk(buffer,got);
+        size_t end;
+        while((end=chunk.find('\n'))!=std::string_view::npos){
+            if(csvPending.empty())ParseFrameLine(chunk.substr(0,end));
+            else{
+                csvPending.append(chunk.data(),end);
+                ParseFrameLine(csvPending);
+                csvPending.clear();
+            }
+            chunk.remove_prefix(end+1);
+        }
+        csvPending.append(chunk.data(),chunk.size());
         if(csvPending.size()>65536)csvPending.clear();
     }
     if(fpsErrorPipe)for(int n=0;n<8&&PeekNamedPipe(fpsErrorPipe,NULL,0,NULL,&available,NULL)&&available;++n){
@@ -301,9 +346,10 @@ static void ReadFrames(){
         if(!lastCaptureError.empty())fpsStatus+=L"："+Wide(lastCaptureError.c_str(),lastCaptureError.size());Log(fpsStatus.c_str());
     }
 }
-static std::wstring PresentMonPath(){return std::wstring(folder)+L"\\runtime\\PresentMon.exe";}
+static std::wstring PresentMonPath(){return std::wstring(folder)+(runningOptions?L"\\runtime\\PresentMonLatency.exe":L"\\runtime\\PresentMon.exe");}
 static std::wstring SessionName(){return L"AeroPanel-"+std::to_wstring(GetCurrentProcessId());}
 static void StopFrames(){
+    latency::rawMode(panel,0);latency::reset();
     StopApi();
     if(presentSessionPending){
         struct TraceStopBuffer {
@@ -326,8 +372,12 @@ static void StopFrames(){
     frameTimes.clear();streams.clear();activeStream={0,""};fpsStatus=L"FPS：采集已关闭";
 }
 static void StartFrames(){
-    if(fpsProcess)return;
-    if(!EnsureCaptureRuntime()){fpsStatus=L"FPS：内嵌采集器释放失败，请检查目录写权限";return;}
+    unsigned requested=latency::options();
+    if(fpsProcess&&(runningFilter!=(fixedFpsTarget?fpsTarget:configuredTarget)||requested!=runningOptions||!latency::wantFrames))StopFrames();
+    latency::rawMode(panel,latency::mask&latency::raw);
+    if(fpsProcess||!latency::wantFrames)return;
+    runningOptions=requested;
+    if(!EnsureCaptureRuntime(requested!=0)){fpsStatus=L"FPS：内嵌采集器释放失败，请检查目录写权限";return;}
     if(GetFileAttributesW(PresentMonPath().c_str())==INVALID_FILE_ATTRIBUTES){fpsStatus=L"FPS：同目录缺少 PresentMon.exe";return;}
     SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};HANDLE writePipe=NULL,errorWrite=NULL;
     if(!CreatePipe(&fpsPipe,&writePipe,&sa,65536)){fpsStatus=L"FPS：无法创建采集管道";return;}
@@ -336,7 +386,10 @@ static void StartFrames(){
     HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,NULL);
     // Keep display tracking: Delta Force emits Runtime=Other kernel presents,
     // which disappear with --no_track_display (verified with the actual game).
-    std::wstring command=L"\""+PresentMonPath()+L"\" --output_stdout --v1_metrics --no_console_stats --no_track_input --no_track_gpu --stop_existing_session --session_name "+SessionName();
+    std::wstring command=L"\""+PresentMonPath()+L"\" --output_stdout --no_console_stats --set_circular_buffer_size 1024"+latency::args()+L" --stop_existing_session --session_name "+SessionName();
+    DWORD filter=fixedFpsTarget?fpsTarget:configuredTarget;
+    runningFilter=filter;
+    if(filter)command+=L" --process_id "+std::to_wstring(filter);
     STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={};si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
     si.hStdOutput=writePipe;si.hStdError=errorWrite;si.hStdInput=input;
     BOOL ok=CreateProcessW(PresentMonPath().c_str(),&command[0],NULL,NULL,TRUE,CREATE_NO_WINDOW|CREATE_SUSPENDED,NULL,folder,&si,&pi);

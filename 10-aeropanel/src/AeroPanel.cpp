@@ -104,6 +104,27 @@ static bool SensorSelected(const std::wstring& key,bool fallback){
     sensorSelection.emplace(key,selected);
     return selected;
 }
+static int graphStyle=0,graphScope=0;
+static std::vector<Sensor> latencyMenu;
+static int requestedHeight=420;
+static bool needSharedSensors=true;
+static void ConfigureTiming(){
+    unsigned selected=0;latencyMenu.clear();
+    for(int i=0;i<latency::Count;i++){
+        Sensor s{};s.source=latency::first+i;s.gpu=0xffffffff;
+        s.name=latency::labels[i];s.units=i==latency::Outstanding?L"帧":L"ms";
+        s.key=L"Timing_"+std::to_wstring(i);
+        s.selected=SensorSelected(s.key,false);
+        if(s.selected)selected|=latency::bit(i);
+        latencyMenu.push_back(std::move(s));
+    }
+    latency::configure(selected);
+    latency::wantFrames=(selected&~latency::raw)!=0;
+    for(int i=80;i<=86;i++)if(SensorSelected(L"IndependentFrame_"+std::to_wstring(i),i==80||i==81||i==85))latency::wantFrames=true;
+    for(auto it=history.begin();it!=history.end();)
+        if(it->first.find(L"Timing_")==0||!SensorSelected(it->first,false))it=history.erase(it);else ++it;
+}
+static void RestorePosition();
 static void PublishSensors(std::vector<Sensor>& next){
     const wchar_t* names[]={L"Framerate",L"Display Frametime",L"Minimum FPS",L"Average FPS",L"Maximum FPS",L"1% low FPS",L"0.1% low FPS"};
 
@@ -120,9 +141,27 @@ static void PublishSensors(std::vector<Sensor>& next){
         }
         sensor.valid=isfinite(sensor.value);next.push_back(std::move(sensor));
     }
+    if(latency::mask&&panelVisible){
+        auto now=GetTickCount64();
+        for(auto& row:latencyMenu)if(row.selected){
+            row.value=captureEnabled?latency::value(row.source-latency::first,now):NAN;
+            row.valid=isfinite(row.value);next.push_back(row);
+        }
+    }
     sensors.swap(next);
+    if(panelVisible&&latency::mask){
+        int rows=0,graphs=0;
+        for(auto& row:sensors)if(row.selected){
+            if(compactStyle&&drawGraphs&&(graphScope==1||row.source==80||row.source==81))++graphs;
+            else if(row.source>=latency::first||!compactStyle)++rows;
+        }
+        int height=compactStyle?(rows+6)*(fontSize+5)+graphs*(fontSize+5+std::max(44,fontSize*2)):120+27*rows;
+        int target=std::min(GetSystemMetrics(SM_CYSCREEN),std::max(requestedHeight,height));
+        if(target!=panelHeight){panelHeight=target;if(panel)RestorePosition();}
+    }
     next.clear();
     for(const Sensor& sensor:sensors)if(sensor.selected){
+        if(!panelVisible||!drawGraphs||(compactStyle&&graphScope!=1&&sensor.source!=0x50&&sensor.source!=0x51))continue;
         auto& values=history[sensor.key];
         if(values.empty())values.reserve(60);
         if(values.size()==60)values.erase(values.begin());
@@ -220,7 +259,8 @@ static bool ReadSensors() {
     for(size_t i=0;i<13;++i)sources[i]=fields[i].source;
     const auto now=GetTickCount64();
     int gpuGroup=-1;
-    unsigned available=ReadAfterburner(afterburner,sources,gpuGroup);
+    unsigned available=(panelVisible&&needSharedSensors)||sourceScan?ReadAfterburner(afterburner,sources,gpuGroup):0;
+    needSharedSensors=false;voltageSelected=false;
     static int previousGroup=-1;
     static unsigned cachedMask=0;
     if(gpuGroup>=0&&gpuGroup!=previousGroup){cachedMask&=~255u;previousGroup=gpuGroup;}
@@ -244,6 +284,8 @@ static bool ReadSensors() {
         s.source=field.source;s.gpu=field.gpu;s.name=field.label;s.units=field.unit;
         s.key=field.legacyName?SensorKey(field.source,field.gpu,field.legacyName):L"CpuVcore";
         s.selected=SensorSelected(s.key,field.defaultSelected||!field.legacyName);
+        if(i<13&&s.selected)needSharedSensors=true;
+        if(i==13)voltageSelected=s.selected;
         const bool useShared=(available&(1u<<i))!=0;
         if(i==12&&s.selected&&!useShared){
             MEMORYSTATUSEX memory={sizeof(memory)};
@@ -333,13 +375,14 @@ static void RestorePosition() {
     if(IsIconic(panel))ShowWindow(panel,SW_SHOWNOACTIVATE);
     SetWindowPos(panel,HWND_TOPMOST,xPos,yPos,panelWidth,panelHeight,SWP_NOACTIVATE|SWP_SHOWWINDOW);
 }
-static int graphStyle=0,graphScope=0;
+
 static void LoadSettings() {
     for(int i=0;i<3;i++){wchar_t id[512]={};GetPrivateProfileStringW(L"Sources",sourceKeys[i].c_str(),L"",id,512,iniPath);choices[i]=id;}
     gpuProbe.reset();
-    sensorSelection.clear();
+    sensorSelection.clear();needSharedSensors=true;ConfigureTiming();
     xPos=Setting(L"X",0);yPos=Setting(L"Y",0);panelWidth=Clamp(Setting(L"Width",700),320,3000);
     panelHeight=Clamp(Setting(L"Height",420),160,2000);interval=Clamp(Setting(L"RefreshMs",1000),250,5000);
+    requestedHeight=panelHeight;
     drawGraphs=Setting(L"Graphs",1)!=0;
     graphStyle=Setting(L"GraphStyle",0);
     graphScope=Setting(L"GraphScope",0);
@@ -378,7 +421,8 @@ static std::wstring ValueText(const Sensor& s) {
     if(!s.valid&&s.source==0xA001)return L"N/A";
     if(!s.valid)return L"N/A"+(s.units.empty()?std::wstring():L" "+s.units);
     wchar_t value[90];int precision=0;
-    if(s.units==L"V")precision=3;
+    if(s.source>=latency::first&&s.source<latency::first+latency::Count&&s.units==L"ms")precision=2;
+    else if(s.units==L"V")precision=3;
     else if(s.units==L"W"||s.units==L"ms"||s.units==L"FPS")precision=1;
     swprintf(value,90,L"%.*f",precision,s.value);
     std::wstring prefix;
@@ -386,7 +430,7 @@ static std::wstring ValueText(const Sensor& s) {
     return prefix+std::wstring(value)+(s.units.empty()?L"":L" "+s.units);
 }
 static bool ShouldSuggestFrameIssue(){
-    if(!captureEnabled||isfinite(FrameValue(0x50)))return false;
+    if(!latency::wantFrames||!captureEnabled||isfinite(FrameValue(0x50)))return false;
     return !fpsProcess||(captureStarted&&GetTickCount64()-captureStarted>=8000);
 }
 static std::wstring FrameSettingsStatus(){
@@ -448,6 +492,12 @@ static void PaintCompact(HDC dc,RECT rect) {
         groups[group].push_back(&s);
     }
     int row=0,y=0,line=fontSize+5;
+    if(latency::mask&&!groups.empty()){
+        int plots=0;for(auto& sensor:sensors)if(sensor.selected&&hasGraph(sensor))++plots;
+        int available=rect.bottom-plots*std::max(44,fontSize*5/4+10);
+        int lines=(int)groups.size()+plots+!statusText.empty();
+        line=Clamp(available/lines,fontSize,fontSize+5);
+    }
     for(const auto& group:groups){if(row++<scrollRow)continue;if(y+line>rect.bottom)break;
         std::wstring label;COLORREF color=RGB(0,180,245);
         if(group.first<128){wchar_t number[20];swprintf(number,20,L"%d",group.first/2+1);
@@ -474,7 +524,8 @@ static void PaintCompact(HDC dc,RECT rect) {
     }
     if(!statusText.empty()){OutlinedText(dc,0,y,statusText,RGB(255,145,0));y+=line;}
     if(groups.empty()&&statusText.empty()&&!drawGraphs)OutlinedText(dc,0,y,L"托盘右键 → 选择传感器",RGB(255,145,0));
-    if(drawGraphs)for(const Sensor& s:sensors)if(s.selected&&hasGraph(s)&&y+line+42<rect.bottom){
+    if(drawGraphs)for(const Sensor& s:sensors)if(s.selected&&hasGraph(s)&&y+line+42<=rect.bottom){
+        if(row++<scrollRow)continue;
         std::wstring graphTitle=s.source==0x50?L"Framerate":s.source==0x51?L"Display Frametime":s.name;
         if(s.source==0x50){auto api=FrameApiLabel();if(api!=L"FPS")graphTitle+=L" · "+api;}
         OutlinedText(dc,0,y,graphTitle,RGB(195,125,150));
@@ -961,7 +1012,9 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
         SettingControl(h,L"STATIC",L"显示设置",17,344,44,400,24);
         sensorList=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_MULTIPLESEL|LBS_NOINTEGRALHEIGHT,12,40,610,380,h,(HMENU)10,appInstance,NULL);
         SendMessageW(sensorList,WM_SETFONT,(WPARAM)fontHandle,TRUE);
-        pickerSnapshot=sensors;
+        pickerSnapshot.clear();
+        for(const auto& row:sensors)if(row.source<latency::first||row.source>=latency::first+latency::Count)pickerSnapshot.push_back(row);
+        pickerSnapshot.insert(pickerSnapshot.end(),latencyMenu.begin(),latencyMenu.end());
         for(size_t i=0;i<pickerSnapshot.size();++i){std::wstring label=pickerSnapshot[i].name+L"  ("+pickerSnapshot[i].units+L")";
             SendMessageW(sensorList,LB_ADDSTRING,0,(LPARAM)label.c_str());SendMessageW(sensorList,LB_SETSEL,pickerSnapshot[i].selected,(LPARAM)i);}
         HWND c=SettingControl(h,L"BUTTON",L"显示监控图表",36,344,78,230,25,BS_AUTOCHECKBOX);
@@ -1138,7 +1191,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.2.4\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.2.5\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 / 2.6.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -1210,8 +1263,8 @@ static void OpenPicker(bool activate=true){
     if(activate)SetForegroundWindow(picker);
 }
 static void SetApiAdmin(bool enabled){
-    StopApi();apiAdmin=enabled;if(captureEnabled)StartApi();
-    if(enabled&&!apiBroker.process){apiAdmin=false;if(captureEnabled)StartApi();}
+    StopApi();apiAdmin=enabled;if(captureEnabled&&fpsProcess)StartApi();
+    if(enabled&&!apiBroker.process){apiAdmin=false;if(captureEnabled&&fpsProcess)StartApi();}
     WritePrivateProfileStringW(L"Capture",L"APIAdmin",apiAdmin?L"1":L"0",iniPath);
 }
 static void ToggleOverlay(){
@@ -1223,7 +1276,7 @@ static void ToggleOverlay(){
     }else{
         ShowWindow(panel,SW_HIDE);ReleaseLayer();
         StopFrames();
-        for(const auto& sensor:sensors)if(IsFrameSource(sensor.source))history.erase(sensor.key);
+        for(const auto& sensor:sensors)if(IsFrameSource(sensor.source)||sensor.source>=latency::first)history.erase(sensor.key);
         Log(L"Overlay hidden; frame capture paused.");
     }
 }
@@ -1264,6 +1317,7 @@ static void ShowMenu(){
     if(id==14)SetApiAdmin(!apiAdmin);
     if(id==16){
         cpuVoltageEnabled=!cpuVoltageEnabled;
+        if(cpuVoltageEnabled){sensorSelection[L"CpuVcore"]=true;WritePrivateProfileStringW(L"Sensors",L"CpuVcore",L"1",iniPath);}
         WritePrivateProfileStringW(L"Capture",L"BoardVoltage",cpuVoltageEnabled?L"1":L"0",iniPath);
         ReadSensors();
     }
@@ -1289,6 +1343,7 @@ static void ShowMenu(){
     RefreshPanel();if(trayAdded&&!id)Shell_NotifyIconW(NIM_SETFOCUS,&trayData);
 }
 static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    if(m==WM_INPUT&&latency::registered)latency::event(l);
     if(m==WM_APP+17){SetApiAdmin(true);return 0;}
     if(m==taskbarCreated&&taskbarCreated){trayAdded=false;AddTray();return 0;}
     if(m==TRAY_MESSAGE){UINT event=LOWORD(l);
@@ -1306,7 +1361,7 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
         if(w==2){
             static ULONGLONG nextFramePoll=0;
             const DWORD previousForeground=lastForeground;
-            TrackForeground();
+            if(fpsProcess)TrackForeground();
             const auto now=GetTickCount64();
             if(now>=nextFramePoll||previousForeground!=lastForeground){
                 ReadFrames();

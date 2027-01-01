@@ -6,6 +6,7 @@ static bool traceWanted=false,traceSent=false,traceFailed=false;
 static void StartApiChannel(ApiChannel& channel,bool broker,bool elevate=true);
 static bool apiAdmin=false,cpuVoltageEnabled=false;
 static int hardwareModeSent=0;
+static bool voltageSelected=true;
 struct WorkerRetry {
     ULONGLONG until=0;
     unsigned delay=5;
@@ -162,7 +163,7 @@ static void ReadApi(){
     if(WriteFile(apiBroker.pipe,trace,8,&written,NULL)&&written==8)traceSent=combine;
  }
  if(traceWanted&&!combine&&!apiCollector.process)StartApiChannel(apiCollector,false);
- const int mode=HardwareMode(sourceScan,panelVisible,pendingHardware,cpuVoltageEnabled);
+ const int mode=HardwareMode(sourceScan,panelVisible,pendingHardware,cpuVoltageEnabled&&voltageSelected);
  if(mode!=hardwareModeSent)voltageReceived=0;
  if(mode!=hardwareModeSent&&workerRetry.ready(mode,GetTickCount64())&&ConnectedApi(apiBroker)){
     const char* command=mode==4?"HARDWARE,4\n":mode==3?"HARDWARE,3\n":mode==2?"HARDWARE,2\n":mode==1?"HARDWARE,1\n":"HARDWARE,0\n";
