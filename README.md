@@ -2,15 +2,15 @@
 
 Windows x64 游戏性能监控工具。浮窗显示实时 FPS、帧时间、平均帧率、1% Low、0.1% Low 和硬件传感器数据。4.1 支持四种可选插件的独立安装、更新和卸载。
 
-## 4.2.5 稳定版
+## 4.2.6 稳定版
 
-支持按需 PC Latency、延迟指标、精简 OSD 文案和帧缓存优化。仅勾选所需指标即可按需采集。PC Latency 需游戏支持，无有效读数显示 N/A。
+全部 27 项延迟和时序指标支持折线，沿用现有图表设置与刷新频率。硬件指标默认保持数值显示；仅勾选所需指标即可按需采集。PC Latency 需游戏支持，无有效读数显示 N/A。
 
 ## 下载
 
 | 版本 | 下载 | 适用场景 |
 | --- | --- | --- |
-| 4.2.5 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.2.5/AeroPanel-v4.2.5-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.2.5) | 中文安装向导、插件管理、原目录升级 |
+| 4.2.6 稳定版 | [Windows 安装程序](https://github.com/Drinkwater10086/aeropanel/releases/download/v4.2.6/AeroPanel-v4.2.6-Setup.exe) · [更新说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/v4.2.6) | 中文安装向导、插件管理、原目录升级 |
 | 3.0.23 历史版 | [便携版 ZIP](https://github.com/Drinkwater10086/aeropanel/releases/download/v3.0.23/AeroPanel-v3.0.23-win-x64.zip) | 继续使用内置分辨率切换的 3.x |
 | 分辨率插件 1.0.2 | [插件说明](https://github.com/Drinkwater10086/aeropanel/releases/tag/AeroResolutionSwitcher-v1.0.2) | 用于 4.x，可在主程序内安装 |
 
