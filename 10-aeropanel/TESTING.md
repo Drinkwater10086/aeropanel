@@ -1,3 +1,10 @@
+## 4.2.5 stable · 2027-01-01
+
+- Stable build: 240 Windows main checks passed; process manager review tests reported zero failures. UI labels, frame cache wrap/growth/expiry, PC latency schema and capture cleanup included in the suite.
+- `tests/FramePerfBench.cpp` / `FramePerfBench.md`: synthetic 12.8 million-row parser replay, not game performance.
+- Installer `tests/StableSetup.ps1`: fresh install, preview-to-stable of the same numeric version, recovery guard, optional plugin binary and manifest, manager upgrade, settings/rules preservation, exact-DLL-only missing manifest repair, unknown/pre-release plugin preservation, and isolated uninstall passed. An incorrect same-version plugin ZIP was rejected by the signed catalog check.
+- On the previously installed 4.2.5-preview.1 with hardware monitoring, FPS and PC Latency selected, a 60-second desktop sample of the AeroPanel process set averaged 0.042% normalized CPU (Afterburner separate). A second 60-second sample including the three associated console hosts averaged 0.034%, peak one-second 0.193%, private commit 43.76 MiB; shared Afterburner was 0.0176% in the second sample (0.109% in the first). PC Latency needs game instrumentation; selecting it is not evidence that a compatible game emitted samples. These measurements do not certify every game, instantaneous CPU load, or the new stable executable. No Lite mode was added.
+
 ## 4.0.0-preview.1
 
 - 127 项回归检查通过，包括原生 DLL 接口、规则表、增删规则及窗口资源释放。

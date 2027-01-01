@@ -1,6 +1,9 @@
 #ifndef RuntimeRoot
 #define RuntimeRoot ".build\PluginDemo"
 #endif
+#ifndef SwitcherDigest
+#define SwitcherDigest ""
+#endif
 [Setup]
 #ifdef Smoke
 AppId=AeroPanel.Setup.Sandbox
@@ -57,7 +60,7 @@ Source: "{#RuntimeRoot}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignorever
 Source: "{#RuntimeRoot}\runtime\board-voltage\BoardVoltage.exe"; DestDir: "{app}\runtime\board-voltage"; Flags: ignoreversion
 Source: "{#RuntimeRoot}\runtime\board-voltage\*MonoPosixHelper.dll"; DestDir: "{app}\runtime\board-voltage"; Flags: ignoreversion
 Source: ".build\Plugins\AeroResolutionSwitcher.dll"; DestDir: "{app}\Plugins"; Flags: ignoreversion onlyifdoesntexist; Check: InstallSwitcher
-Source: ".build\Plugins\plugin.json"; DestDir: "{app}\Plugins"; Flags: ignoreversion onlyifdoesntexist; Check: InstallSwitcher
+Source: ".build\Plugins\plugin.json"; DestDir: "{app}\Plugins"; Flags: ignoreversion onlyifdoesntexist; Check: InstallSwitcherManifest
 Source: ".build\Plugins\AeroProcessManager.exe"; DestDir: "{app}\Plugins"; Flags: ignoreversion; Check: HasProcessManager
 Source: ".build\AeroProcessManager-v1.1.2\plugin.json"; DestDir: "{app}\Plugins"; DestName: "AeroProcessManager.json"; Flags: ignoreversion; Check: HasProcessManager
 
@@ -100,7 +103,7 @@ end;
 
 var
   Previous, Portable: String;
-  Migrate, StartupInitialized: Boolean;
+  Migrate, StartupInitialized, InstallSwitcherSelected, RepairSwitcherManifest: Boolean;
 
 function StartupActive: Boolean;
 var
@@ -161,7 +164,12 @@ end;
 
 function InstallSwitcher: Boolean;
 begin
-  Result := Migrate or ((ExpandConstant('{param:RELAUNCH|0}') <> '1') and NeedsChoice and WizardIsTaskSelected('switcher'));
+  Result := InstallSwitcherSelected;
+end;
+
+function InstallSwitcherManifest: Boolean;
+begin
+  Result := InstallSwitcherSelected or RepairSwitcherManifest;
 end;
 
 function AutoLaunch: Boolean;
@@ -243,6 +251,16 @@ begin
     Exit;
   end;
   Migrate := (Previous = '') and FileExists(Dir+'\AeroPanel.ini.rules');
+  { Freeze the decision before copying the DLL; otherwise NeedsChoice becomes false before the manifest is copied. }
+  InstallSwitcherSelected := (Migrate or ((ExpandConstant('{param:RELAUNCH|0}') <> '1') and NeedsChoice and WizardIsTaskSelected('switcher'))) and not FileExists(Dir+'\Plugins\AeroResolutionSwitcher.dll');
+  RepairSwitcherManifest := False;
+  if ('{#SwitcherDigest}' <> '') and FileExists(Dir+'\Plugins\AeroResolutionSwitcher.dll') and not FileExists(Dir+'\Plugins\plugin.json') then begin
+    try
+      RepairSwitcherManifest := CompareText(GetSHA256OfFile(Dir+'\Plugins\AeroResolutionSwitcher.dll'),'{#SwitcherDigest}') = 0;
+    except
+      Log('Could not verify existing switcher DLL; preserving it without changing its manifest.');
+    end;
+  end;
   if FileExists(Dir+'\display-recovery.bin') then begin
     Result := '游戏显示模式尚未恢复。请先退出游戏并恢复桌面分辨率，再继续安装。';
     Exit;
