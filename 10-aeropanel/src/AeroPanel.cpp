@@ -375,12 +375,20 @@ static void SourceMenu(HWND h){
     hardwareModeSent=-1;voltageReceived=0;sourceReady=false;
     ReadSensors();ReadApi();
 }
+static POINT overlayPosition{};
+static POINT FitOverlay(POINT desired,RECT area,int width,int height){
+    return {std::clamp(desired.x,area.left,std::max(area.left,area.right-width)),
+            std::clamp(desired.y,area.top,std::max(area.top,area.bottom-height))};
+}
 static void RestorePosition() {
     if(!panelVisible)return;
-    RECT r={xPos,yPos,xPos+panelWidth,yPos+panelHeight};
-    if(!MonitorFromRect(&r,MONITOR_DEFAULTTONULL)){xPos=0;yPos=0;}
+    // Keep saved coordinates intact across temporary game resolutions.
+    POINT desired={xPos,yPos};
+    MONITORINFO info={sizeof(info)};
+    overlayPosition=GetMonitorInfoW(MonitorFromPoint(desired,MONITOR_DEFAULTTONEAREST),&info)
+        ?FitOverlay(desired,info.rcWork,panelWidth,panelHeight):POINT{0,0};
     if(IsIconic(panel))ShowWindow(panel,SW_SHOWNOACTIVATE);
-    SetWindowPos(panel,HWND_TOPMOST,xPos,yPos,panelWidth,panelHeight,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    SetWindowPos(panel,HWND_TOPMOST,overlayPosition.x,overlayPosition.y,panelWidth,panelHeight,SWP_NOACTIVATE|SWP_SHOWWINDOW);
 }
 
 static void LoadSettings() {
@@ -585,7 +593,7 @@ static void RefreshPanel() {
         previousBitmap=(HBITMAP)SelectObject(layerDC,layerBitmap);layerWidth=panelWidth;layerHeight=panelHeight;
     }
     RECT rect={0,0,panelWidth,panelHeight};PaintPanel(layerDC,rect);
-    POINT position={xPos,yPos},source={0,0};SIZE size={panelWidth,panelHeight};
+    POINT position=overlayPosition,source={0,0};SIZE size={panelWidth,panelHeight};
     if(!UpdateLayeredWindow(panel,NULL,&position,&size,layerDC,&source,TRANSPARENT_KEY,NULL,ULW_COLORKEY))Log(L"UpdateLayeredWindow failed.");
 }
 static void SaveRenderDiagnostics(){
@@ -1200,7 +1208,7 @@ static LRESULT CALLBACK PickerProc(HWND h,UINT m,WPARAM w,LPARAM l){
             return 0;
         }
         if(id==80||id==81){SelectSettingsSection(id-80);return 0;}
-        if(id==82){std::wstring notice=L"AeroPanel v4.2.6\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 / 2.6.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
+        if(id==82){std::wstring notice=L"AeroPanel v4.2.7\n性能监控 + 可选功能插件\n功能参考：github.com/Drinkwater10086/aeropanel\n分辨率模块独立原生实现。\n\n内嵌 PresentMon 2.3.1 / 2.6.1 许可证：\n"+Wide(CaptureLicense,sizeof(CaptureLicense)-1);MessageBoxW(h,notice.c_str(),L"关于与第三方许可",MB_ICONINFORMATION);return 0;}
         if(id>=100&&id<=156){if(id==108||id==110||id==132||id==134){if(HIWORD(w)==EN_KILLFOCUS)resolutionui::Command(id);}else if((id!=125&&id!=128&&id!=129&&id!=130&&id!=135)||HIWORD(w)==CBN_SELCHANGE)resolutionui::Command(id);return 0;}
         if(id==11||id==12){SendMessageW(sensorList,LB_SETSEL,id==11,-1);return 0;}
         if(id==50){editedKey=VK_F10;editedModifiers=MOD_CONTROL|MOD_ALT;hotkeyEdited=true;ShowHotkeyEdit(h);return 0;}
@@ -1361,6 +1369,11 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
         return 0;}
     switch(m){
     case WM_TIMER:
+        if(w==713){
+            KillTimer(h,713);
+            if(panelVisible){RestorePosition();RefreshPanel();}
+            return 0;
+        }
         if(quitAt&&GetTickCount64()>=quitAt){DestroyWindow(h);return 0;}
         if(w==trayPreferenceTimer){
             if(EnsureTrayPreference()||++trayPreferenceAttempts>=10)KillTimer(h,trayPreferenceTimer);
@@ -1371,6 +1384,8 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
             static ULONGLONG nextFramePoll=0;
             const DWORD previousForeground=lastForeground;
             if(fpsProcess)TrackForeground();
+            if(previousForeground!=lastForeground && panelVisible && !picker)
+                SetTimer(h,713,350,NULL);
             const auto now=GetTickCount64();
             if(now>=nextFramePoll||previousForeground!=lastForeground){
                 ReadFrames();
@@ -1386,7 +1401,12 @@ static LRESULT CALLBACK PanelProc(HWND h,UINT m,WPARAM w,LPARAM l){
         scrollRow=Clamp(scrollRow+(delta>0?-step:step),0,std::max(0,count-1));RefreshPanel();return 0;}
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);if(!transparentBackground){RECT r;GetClientRect(h,&r);PaintPanel(dc,r);}EndPaint(h,&ps);if(transparentBackground)RefreshPanel();return 0;}
-    case WM_DISPLAYCHANGE:RestorePosition();RefreshPanel();resolutionui::DisplayChanged();return 0;
+    case WM_DISPLAYCHANGE:
+        if(panelVisible){RestorePosition();RefreshPanel();SetTimer(h,713,350,NULL);}
+        resolutionui::DisplayChanged();return 0;
+    case WM_SETTINGCHANGE:
+        if(w==SPI_SETWORKAREA && panelVisible)SetTimer(h,713,350,NULL);
+        break;
     case WM_CONTEXTMENU:ShowMenu();return 0;
     case WM_CLOSE:DestroyWindow(h);return 0;
     case WM_DESTROY:UnregisterHotKey(h,overlayHotkeyId);tuning::Stop();if(processWorker){CloseHandle(processWorker);processWorker=nullptr;}resolution::Shutdown();DeleteTray();KillTimer(h,1);KillTimer(h,2);if(picker)DestroyWindow(picker);PostQuitMessage(0);return 0;

@@ -751,6 +751,12 @@ int wmain(int argc,wchar_t** argv){
         Check(l::latest[l::PC]==7.25,"pc_only_quoted_fallback");
         l::configure(0);streams.clear();activeStream={};frameTimes.clear();totalFrames=0;totalMs=0;
     }
+    POINT saved={0,1644};
+    Check(FitOverlay(saved,{0,0,1440,1080},700,420).y==660,"overlay_game_bounds");
+    Check(FitOverlay(saved,{0,0,3840,2112},700,420).y==1644,"overlay_restore_desktop");
+    Check(FitOverlay({1250,900},{0,0,1440,1040},700,420).x==740,"overlay_partial");
+    Check(FitOverlay({-900,0},{-1920,0,0,1080},700,420).x==-900,"overlay_negative_monitor");
+    Check(FitOverlay(saved,{0,0,640,360},700,420).y==0,"overlay_oversize");
     PolicyTests();DisplayTests();ProcessTests();ForegroundRuleTests();FrameTests();UiTests();TimingGraphTests();
     fprintf(results,"SUMMARY passed=%u failed=%u\n",passed,failed);fclose(results);printf("passed=%u failed=%u\n",passed,failed);return failed?1:0;
 }
